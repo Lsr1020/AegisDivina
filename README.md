@@ -150,7 +150,7 @@ Aegis Divina/
 │   ├── AegisDivina.Core/           # 零 NuGet 核心库（配置、路径自愈、端口探测、环境变量、安全清理）
 │   └── AegisDivina.App/            # .NET 8 WPF + 系统托盘桌面端（含多分辨率 Assets/AegisDivina.ico）
 └── tests/
-    └── AegisDivina.Tests/          # 零第三方依赖离线单元测试套件（11 项核心用例）
+    └── AegisDivina.Tests/          # 零第三方依赖离线单元测试套件（12 项核心用例）
 ```
 
 ---
@@ -171,7 +171,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\publish-singlefi
 
 该脚本会顺序执行以下步骤，任一环节失败即中止：
 1. `dotnet build AegisDivina.sln -c Release`（验证 0 警告 0 错误）
-2. 运行离线核心单元测试 `tests\AegisDivina.Tests\bin\Release\net8.0-windows\AegisDivina.Tests.exe`（11 项测试）
+2. 运行离线核心单元测试 `tests\AegisDivina.Tests\bin\Release\net8.0-windows\AegisDivina.Tests.exe`（12 项测试）
 3. 发布自包含压缩单文件至 `artifacts\dist\AegisDivina.exe`，并生成校验文件 `artifacts\dist\AegisDivina.exe.sha256`
 4. 执行实机无头渲染冒烟（`AegisDivina.exe --smoke-check`），依次验证嵌入式 `.ico` 图标资源加载、暗夜/明亮/护眼三套主题画刷与全部主窗体/弹窗模板渲染
 

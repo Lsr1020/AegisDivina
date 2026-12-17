@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AegisDivina.Core.Models;
@@ -84,9 +85,15 @@ public sealed class WindowsProcessRuntime : IProcessRuntime
                 ? "Get-CimInstance Win32_Process"
                 : $"Get-CimInstance Win32_Process -Filter \"{filterClause}\"";
 
-            var script = "$ErrorActionPreference='Stop'; @(" + query +
+            var script = "$ProgressPreference='SilentlyContinue'; " +
+                "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); " +
+                "$ErrorActionPreference='Stop'; " +
+                "$rows=@(" + query +
                 " | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine," +
-                "@{Name='StartTimeUtc';Expression={ if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') } else { $null } }}) | ConvertTo-Json -Compress";
+                "@{Name='StartTimeUtc';Expression={ if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') } else { $null } }}); " +
+                "ConvertTo-Json -InputObject $rows -Compress -Depth 3";
+
+            var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
 
             var psExe = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
             if (!File.Exists(psExe)) psExe = "powershell.exe";
@@ -94,26 +101,43 @@ public sealed class WindowsProcessRuntime : IProcessRuntime
             var psi = new ProcessStartInfo
             {
                 FileName = psExe,
-                Arguments = $"-NoProfile -NonInteractive -Command \"{script.Replace("\"", "\\\"")}\"",
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
                 CreateNoWindow = true
             };
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-NonInteractive");
+            psi.ArgumentList.Add("-EncodedCommand");
+            psi.ArgumentList.Add(encoded);
 
             using var proc = System.Diagnostics.Process.Start(psi);
             if (proc is null)
                 return new ProcessListResult(ProcessQueryStatus.Failed, Array.Empty<ProcessSnapshot>(), "无法启动 PowerShell 进程枚举器。");
 
-            var stdout = proc.StandardOutput.ReadToEnd();
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+            var stderrTask = proc.StandardError.ReadToEndAsync();
             if (!proc.WaitForExit(10000))
             {
                 try { proc.Kill(entireProcessTree: false); } catch { }
                 return new ProcessListResult(ProcessQueryStatus.Failed, Array.Empty<ProcessSnapshot>(), "进程列表查询超时（>10s）。");
             }
 
-            if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
-                return new ProcessListResult(ProcessQueryStatus.Failed, Array.Empty<ProcessSnapshot>(), $"进程列表查询失败（退出码 {proc.ExitCode}）。");
+            var stdout = stdoutTask.GetAwaiter().GetResult();
+            var stderr = stderrTask.GetAwaiter().GetResult();
+
+            if (proc.ExitCode != 0)
+            {
+                var detail = string.IsNullOrWhiteSpace(stderr) ? string.Empty : $"：{stderr.Trim()}";
+                if (detail.Length > 200)
+                    detail = detail[..200];
+                return new ProcessListResult(ProcessQueryStatus.Failed, Array.Empty<ProcessSnapshot>(), $"进程列表查询失败（退出码 {proc.ExitCode}{detail}）。");
+            }
+
+            if (string.IsNullOrWhiteSpace(stdout))
+                return new ProcessListResult(ProcessQueryStatus.Failed, Array.Empty<ProcessSnapshot>(), "进程列表查询返回空结果（退出码 0）。");
 
             using var doc = JsonDocument.Parse(stdout);
             var root = doc.RootElement;

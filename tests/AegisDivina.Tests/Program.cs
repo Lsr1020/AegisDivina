@@ -29,6 +29,7 @@ internal static class Program
         await RunAsync("9. AppLaunchService_FrozenRouteQueryFailAndPartialCompanion", TestAppLaunchServiceAsync);
         Run("10. ScriptTargetDetector_DetectsRealExeAndSkipsSharedRuntimes", TestScriptTargetDetector);
         Run("11. ProcessTracker_PersistsAcrossRestartAndPrunesStalePids", TestProcessTrackerPersistenceAndScriptTarget);
+        Run("12. WindowsProcessRuntime_HandlesZeroMatchesAndSelfQuery", TestWindowsProcessRuntime);
 
         Console.WriteLine($"=== 总结: 通过 {_passed} / 失败 {_failed} ===");
         return _failed == 0 ? 0 : 1;
@@ -703,6 +704,21 @@ internal static class Program
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    private static void TestWindowsProcessRuntime()
+    {
+        var runtime = new WindowsProcessRuntime();
+
+        var emptyResult = runtime.ListProcesses(new[] { "__aegisdivina_nonexistent_test_99999.exe" });
+        AssertEqual(ProcessQueryStatus.Complete, emptyResult.Status, $"Zero-match query should succeed cleanly, got error: {emptyResult.Error}");
+        AssertEqual(0, emptyResult.Processes.Count, "Nonexistent process query must return 0 processes");
+
+        var selfExe = Path.GetFileName(Environment.ProcessPath!);
+        var selfResult = runtime.ListProcesses(new[] { selfExe });
+        AssertEqual(ProcessQueryStatus.Complete, selfResult.Status, $"Self query failed: {selfResult.Error}");
+        AssertTrue(selfResult.Processes.Any(p => p.Pid == Environment.ProcessId),
+            $"Self PID {Environment.ProcessId} ({selfExe}) must be present in ListProcesses result");
     }
 
     private sealed class FakeProcessStarter : IProcessStarter
