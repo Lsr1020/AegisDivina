@@ -1,0 +1,36 @@
+<Window x:Class="AegisDivina.App.Dialogs.AlreadyRunningDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="检测到已运行实例"
+        Width="520"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+    <Border Padding="20" Background="{DynamicResource BgWindowBrush}">
+        <StackPanel>
+            <TextBlock x:Name="HeaderText" FontSize="16" FontWeight="Bold" />
+            <TextBlock x:Name="DetailText"
+                       Margin="0,10,0,12"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextPrimaryBrush}" />
+            <Border Background="{DynamicResource BgWarnBannerBrush}"
+                    BorderBrush="{DynamicResource BorderWarnBannerBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="10,8"
+                    Margin="0,0,0,16">
+                <TextBlock Text="Chromium / Electron 应用默认会复用已有实例：如果直接启动，新的 --proxy-server 或 --no-proxy-server 参数往往会被旧进程忽略。建议先清理残留进程后再重新拉起。"
+                           Foreground="{DynamicResource TextWarnBannerBrush}"
+                           FontSize="12"
+                           TextWrapping="Wrap" />
+            </Border>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="取消" IsCancel="True" MinWidth="80" Margin="0,0,8,0" Style="{StaticResource GhostButton}" />
+                <Button Content="仍直接启动" Click="OnLaunchAnywayClick" MinWidth="104" Margin="0,0,8,0" Style="{StaticResource GhostButton}" />
+                <Button Content="先 Kill 残留再启动（推荐）" IsDefault="True" Click="OnKillAndLaunchClick" Style="{StaticResource PrimaryButton}" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

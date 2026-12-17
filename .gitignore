@@ -1,0 +1,10 @@
+bin/
+obj/
+artifacts/
+.vs/
+*.user
+*.suo
+config.json
+runtime-state.json
+crash.log
+logs/

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AssemblyName>AegisDivina.Core</AssemblyName>
+    <RootNamespace>AegisDivina.Core</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AegisDivina.Tests" />
+  </ItemGroup>
+
+</Project>

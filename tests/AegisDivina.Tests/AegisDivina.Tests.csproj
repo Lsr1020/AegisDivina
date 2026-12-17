@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>AegisDivina.Tests</AssemblyName>
+    <RootNamespace>AegisDivina.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AegisDivina.Core\AegisDivina.Core.csproj" />
+  </ItemGroup>
+
+</Project>
