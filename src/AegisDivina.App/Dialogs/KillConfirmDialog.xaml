@@ -7,6 +7,7 @@
         MinWidth="540"
         MinHeight="360"
         WindowStartupLocation="CenterOwner"
+        Style="{StaticResource ThemedWindowStyle}"
         ShowInTaskbar="False">
     <Border Padding="20" Background="{DynamicResource BgWindowBrush}">
         <Grid>

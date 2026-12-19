@@ -14,6 +14,7 @@ public partial class App : Application
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     private bool _isSmokeMode;
+    private SingleInstanceChannel? _singleInstance;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -65,9 +66,29 @@ public partial class App : Application
             return;
         }
 
+        _singleInstance = new SingleInstanceChannel();
+        if (!_singleInstance.TryAcquirePrimary())
+        {
+            _singleInstance.SignalExistingPrimary();
+            _singleInstance.Dispose();
+            _singleInstance = null;
+            Shutdown(0);
+            return;
+        }
+
         var mainWindow = new MainWindow(smokeMode: false);
         MainWindow = mainWindow;
         mainWindow.Show();
+
+        _singleInstance.StartListening(() =>
+            Dispatcher.BeginInvoke(() => (MainWindow as MainWindow)?.RestoreFromExternalActivation()));
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _singleInstance?.Dispose();
+        _singleInstance = null;
+        base.OnExit(e);
     }
 
     private static void RunSmokeCheck()
@@ -100,15 +121,27 @@ public partial class App : Application
                 main.Apps.Add(new AppItemViewModel(
                     new AppEntry
                     {
-                        Id = "smoke-app",
-                        Name = "Smoke Sample",
+                        Id = "smoke-proxy-app",
+                        Name = "Smoke Proxy",
                         Kind = AppEntryKind.Executable,
                         ResolvedPath = Environment.ProcessPath ?? @"C:\Sample\App.exe",
                         DefaultRouteId = RouteNode.DefaultProxyRouteId,
-                        CompanionScriptPath = @"C:\Sample\companion.bat",
                         IsChromiumLike = true
                     },
                     icon));
+                main.Apps.Add(new AppItemViewModel(
+                    new AppEntry
+                    {
+                        Id = "smoke-direct-app",
+                        Name = "Smoke Direct",
+                        Kind = AppEntryKind.Executable,
+                        ResolvedPath = Environment.ProcessPath ?? @"C:\Sample\DirectApp.exe",
+                        DefaultRouteId = RouteNode.DirectRouteId,
+                        IsChromiumLike = true
+                    },
+                    icon));
+                main.Apps[0].RunningCount = 2;
+                main.RebuildZones();
 
                 RenderOffscreenAndClose(main, flushLoaded: true);
             }
@@ -123,7 +156,30 @@ public partial class App : Application
         var dialogs = new Window[]
         {
             new RouteEditDialog(),
-            new AppEditDialog(new AppEntry { Name = "Smoke", DefaultRouteId = RouteNode.DefaultProxyRouteId }, cfg.Routes),
+            new AppEditDialog(
+                new AppEntry
+                {
+                    Name = "Smoke Exe",
+                    Kind = AppEntryKind.Executable,
+                    ResolvedPath = @"C:\Sample\App.exe",
+                    DefaultRouteId = RouteNode.DefaultProxyRouteId,
+                    BaseArguments = "--no-first-run",
+                    ExtraArguments = "--no-first-run --remote-debugging-port=58321",
+                    IsChromiumLike = true
+                },
+                cfg.Routes,
+                runningSummary: "运行中 (2)"),
+            new AppEditDialog(
+                new AppEntry
+                {
+                    Name = "Smoke Bat",
+                    Kind = AppEntryKind.Script,
+                    ResolvedPath = @"C:\Sample\start.bat",
+                    TargetExecutablePath = @"C:\Sample\RealApp.exe",
+                    DefaultRouteId = RouteNode.DefaultProxyRouteId
+                },
+                cfg.Routes,
+                runningSummary: "未运行"),
             new KillConfirmDialog("Smoke", "Check", new KillPreview(
                 "s",
                 "Smoke",

@@ -6,27 +6,42 @@
         SizeToContent="Height"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
+        Style="{StaticResource ThemedWindowStyle}"
         ShowInTaskbar="False">
     <Border Padding="20" Background="{DynamicResource BgWindowBrush}">
         <StackPanel>
-            <Grid Margin="0,0,0,12">
+            <Grid Margin="0,0,0,10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel>
                     <TextBlock Text="应用启动与伴随脚本配置" FontSize="16" FontWeight="Bold" />
-                    <TextBlock Text="支持注入附加启动参数、关联脚本真实主程序 (.exe) 与伴随插件脚本，自动跳过旧代理冲突参数。"
+                    <TextBlock Text="配置程序路径、启动参数与伴随脚本，自动剥离冲突的旧代理参数。"
                                Foreground="{DynamicResource TextMutedBrush}"
                                FontSize="12"
                                Margin="0,3,0,0" />
                 </StackPanel>
-                <Button Grid.Column="1"
+                <Button x:Name="CdpPresetButton"
+                        Grid.Column="1"
                         Content="✨ 填入 CDP 调试端口参数"
                         Click="OnApplyCdpPresetClick"
                         Style="{StaticResource GhostButton}"
                         VerticalAlignment="Center" />
             </Grid>
+
+            <!-- Compact Status & Source Summary Strip (only info not duplicated in inputs) -->
+            <Border Background="{DynamicResource BgNoticeBrush}"
+                    BorderBrush="{DynamicResource BorderNoticeBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="10,6"
+                    Margin="0,0,0,12">
+                <TextBlock x:Name="SummaryText"
+                           FontSize="11.5"
+                           Foreground="{DynamicResource TextNoticeBrush}"
+                           TextWrapping="Wrap" />
+            </Border>
 
             <Grid Margin="0,0,0,10">
                 <Grid.ColumnDefinitions>
@@ -51,35 +66,41 @@
                     <ColumnDefinition Width="8" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBox x:Name="ResolvedPathBox" />
+                <TextBox x:Name="ResolvedPathBox" TextChanged="OnResolvedPathTextChanged" />
                 <Button Grid.Column="2" Content="浏览..." Click="OnBrowseTargetClick" Style="{StaticResource GhostButton}" />
             </Grid>
 
-            <TextBlock Text="关联真实主程序（.exe，供 .bat/.cmd 脚本识别运行状态与清理残留）" Margin="0,0,0,4" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
-            <Grid Margin="0,0,0,10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="6" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="6" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="6" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBox x:Name="TargetExeBox" />
-                <Button Grid.Column="2" Content="自动识别" Click="OnDetectTargetExeClick" Style="{StaticResource GhostButton}" />
-                <Button Grid.Column="4" Content="浏览..." Click="OnBrowseTargetExeClick" Style="{StaticResource GhostButton}" />
-                <Button Grid.Column="6" Content="清空" Click="OnClearTargetExeClick" Style="{StaticResource GhostButton}" />
-            </Grid>
+            <!-- Only visible for .bat/.cmd scripts or when TargetExecutablePath is already set -->
+            <StackPanel x:Name="TargetExeSection" Visibility="Collapsed">
+                <TextBlock Text="关联真实主程序（.exe，供脚本识别运行状态与清理残留）" Margin="0,0,0,4" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="6" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="6" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="6" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="TargetExeBox" TextChanged="OnTargetExeTextChanged" />
+                    <Button Grid.Column="2" Content="自动识别" Click="OnDetectTargetExeClick" Style="{StaticResource GhostButton}" />
+                    <Button Grid.Column="4" Content="浏览..." Click="OnBrowseTargetExeClick" Style="{StaticResource GhostButton}" />
+                    <Button Grid.Column="6" Content="清空" Click="OnClearTargetExeClick" Style="{StaticResource GhostButton}" />
+                </Grid>
+            </StackPanel>
 
             <CheckBox x:Name="ChromiumCheckBox"
                       Content="Chromium / Electron 应用（启动时自动附加 --proxy-server 或 --no-proxy-server 参数）"
                       Margin="0,2,0,10" />
 
-            <TextBlock Text="继承参数（来自快捷方式，已剥离旧代理参数）" Margin="0,0,0,4" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
-            <TextBox x:Name="BaseArgsBox" Margin="0,0,0,10" />
+            <!-- Only visible for .lnk shortcut entries so normal exe/bat entries have a single args field -->
+            <StackPanel x:Name="BaseArgsSection" Visibility="Collapsed">
+                <TextBlock Text="快捷方式继承参数" Margin="0,0,0,4" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
+                <TextBox x:Name="BaseArgsBox" Margin="0,0,0,10" />
+            </StackPanel>
 
-            <TextBlock Text="附加启动参数（例如：--remote-debugging-port=58321）" Margin="0,0,0,4" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
+            <TextBlock x:Name="ArgsLabel" Text="启动参数（如 --user-data-dir=... 或 --remote-debugging-port=58321）" Margin="0,0,0,4" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
             <TextBox x:Name="ExtraArgsBox" Margin="0,0,0,10" />
 
             <Grid Margin="0,0,0,10">
@@ -117,7 +138,7 @@
                        FontSize="12"
                        TextWrapping="Wrap"
                        Visibility="Collapsed"
-                       Margin="0,0,0,10" />
+                       Margin="0,2,0,10" />
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,4,0,0">
                 <Button Content="取消" IsCancel="True" MinWidth="84" Margin="0,0,8,0" Style="{StaticResource GhostButton}" />

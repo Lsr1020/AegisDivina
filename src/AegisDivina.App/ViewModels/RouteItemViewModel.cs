@@ -34,6 +34,24 @@ public sealed class RouteItemViewModel : ViewModelBase
         ? "直连 · 清除代理环境变量并加 --no-proxy-server"
         : (Model.ToEnvProxyUri() ?? string.Empty);
 
+    public string ZoneEndpointHint
+    {
+        get
+        {
+            if (Model.IsBuiltInDirect)
+                return string.Empty;
+
+            if (Model.Port > 0 && Model.Name.Contains(Model.Port.ToString(), StringComparison.OrdinalIgnoreCase))
+                return string.Empty;
+
+            return Model.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)
+                ? $"{Model.Host}:{Model.Port}"
+                : $"{Model.Host}:{Model.Port} ({Model.Scheme})";
+        }
+    }
+
+    public bool HasZoneEndpointHint => !string.IsNullOrEmpty(ZoneEndpointHint);
+
     public bool IsDefault
     {
         get => _isDefault;
@@ -74,6 +92,8 @@ public sealed class RouteItemViewModel : ViewModelBase
     {
         OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(EndpointSummary));
+        OnPropertyChanged(nameof(ZoneEndpointHint));
+        OnPropertyChanged(nameof(HasZoneEndpointHint));
         ResetProbeStatus();
     }
 

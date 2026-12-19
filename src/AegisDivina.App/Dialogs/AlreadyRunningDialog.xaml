@@ -6,6 +6,7 @@
         SizeToContent="Height"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
+        Style="{StaticResource ThemedWindowStyle}"
         ShowInTaskbar="False">
     <Border Padding="20" Background="{DynamicResource BgWindowBrush}">
         <StackPanel>

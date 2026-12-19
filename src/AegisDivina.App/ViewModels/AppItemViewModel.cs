@@ -11,6 +11,7 @@ public sealed class AppItemViewModel : ViewModelBase
     private ImageSource? _icon;
     private bool _pathUpgradedBadge;
     private bool _isRouteMissing;
+    private bool _isDropTarget;
     private bool _suppressRouteCallback;
 
     public AppItemViewModel(AppEntry model, ImageSource? icon, Action<AppItemViewModel>? onRouteChanged = null)
@@ -78,6 +79,7 @@ public sealed class AppItemViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(IsRunning));
                 OnPropertyChanged(nameof(RunningBadgeText));
+                OnPropertyChanged(nameof(IconTileTooltip));
             }
         }
     }
@@ -86,6 +88,14 @@ public sealed class AppItemViewModel : ViewModelBase
     public string RunningBadgeText => RunningCount < 0
         ? "状态未知"
         : (RunningCount > 0 ? $"运行中 ({RunningCount})" : "未运行");
+
+    public string IconTileTooltip => $"{Name}\n状态：{RunningBadgeText}\n双击启动 · 右键菜单 · 拖动可排序或跨区切换";
+
+    public bool IsDropTarget
+    {
+        get => _isDropTarget;
+        set => SetField(ref _isDropTarget, value);
+    }
 
     public ImageSource? Icon
     {
@@ -129,6 +139,7 @@ public sealed class AppItemViewModel : ViewModelBase
             Icon = icon;
 
         OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(IconTileTooltip));
         OnPropertyChanged(nameof(ResolvedPath));
         OnPropertyChanged(nameof(KindLabel));
         OnPropertyChanged(nameof(IsChromiumLike));

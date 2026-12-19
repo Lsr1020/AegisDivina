@@ -1,7 +1,10 @@
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using AegisDivina.App.Dialogs;
 using AegisDivina.App.Helpers;
@@ -17,6 +20,15 @@ namespace AegisDivina.App;
 
 public partial class MainWindow : Window
 {
+    private const string InternalAppDragFormat = "AegisDivina.AppItemId";
+    private const int SwRestore = 9;
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
     private readonly DivinaConfigStore _configStore;
     private readonly AppPathResolver _pathResolver;
     private readonly IProcessRuntime _runtime;
@@ -31,8 +43,14 @@ public partial class MainWindow : Window
     private bool _isBusy;
     private bool _suppressThemeEvent;
 
+    private Point _dragStartPoint;
+    private AppItemViewModel? _dragCandidate;
+
     public ObservableCollection<RouteItemViewModel> Routes { get; } = new();
     public ObservableCollection<AppItemViewModel> Apps { get; } = new();
+    public ObservableCollection<RouteZoneViewModel> ProxyZones { get; } = new();
+    public ObservableCollection<AppItemViewModel> MissingRouteApps { get; } = new();
+    public RouteZoneViewModel DirectZone { get; private set; }
 
     public MainWindow(bool smokeMode = false)
     {
@@ -51,20 +69,24 @@ public partial class MainWindow : Window
         _config = smokeMode ? DivinaConfig.CreateDefault() : _configStore.Load();
         _cleaner = new ProcessCleaner(_runtime, _tracker, _config.ExtraProtectedExecutables);
         _launchService = new AppLaunchService(_pathResolver, _runtime, _tracker);
+        DirectZone = new RouteZoneViewModel(new RouteItemViewModel(RouteNode.CreateDirect(), false));
 
         InitializeComponent();
         DataContext = this;
         RoutesItemsControl.ItemsSource = Routes;
-        AppsItemsControl.ItemsSource = Apps;
+        ProxyZonesItemsControl.ItemsSource = ProxyZones;
+        MissingRouteItemsControl.ItemsSource = MissingRouteApps;
+        DirectZoneBorder.DataContext = DirectZone;
 
         if (!smokeMode)
         {
             var appliedTheme = ThemeManager.Apply(_config.Theme);
             _config.Theme = appliedTheme;
             SyncThemeComboSelection(appliedTheme);
+            SourceInitialized += (_, _) => ThemeManager.ApplyWindowTitleBar(this, _config.Theme);
 
             _trayManager = new SystemTrayManager(
-                onShow: () => Dispatcher.Invoke(RestoreFromTray),
+                onShow: () => Dispatcher.Invoke(RestoreFromExternalActivation),
                 onAllKills: () => Dispatcher.Invoke(RunAllKillsFromTray),
                 onExit: () => Dispatcher.Invoke(ExitApplicationFromTray));
         }
@@ -101,18 +123,30 @@ public partial class MainWindow : Window
         base.OnClosed(e);
     }
 
-    private void RestoreFromTray()
+    public void RestoreFromExternalActivation()
     {
         Show();
         ShowInTaskbar = true;
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            ShowWindow(hwnd, SwRestore);
+            SetForegroundWindow(hwnd);
+        }
+
+        var prevTopmost = Topmost;
+        Topmost = true;
         Activate();
+        Topmost = prevTopmost;
+        Focus();
     }
 
     private async void RunAllKillsFromTray()
     {
-        RestoreFromTray();
+        RestoreFromExternalActivation();
         await ExecuteAllKillsAsync();
     }
 
@@ -194,7 +228,42 @@ public partial class MainWindow : Window
         if (updatedScriptTarget)
             SaveConfig();
 
-        UpdateEmptyState();
+        RebuildZones();
+    }
+
+    public void RebuildZones()
+    {
+        ProxyZones.Clear();
+        var zonesByRoute = new Dictionary<string, RouteZoneViewModel>(StringComparer.OrdinalIgnoreCase);
+
+        var directRoute = Routes.FirstOrDefault(r => r.IsBuiltInDirect)
+                          ?? new RouteItemViewModel(RouteNode.CreateDirect(), false);
+        DirectZone = new RouteZoneViewModel(directRoute);
+        DirectZoneBorder.DataContext = DirectZone;
+        zonesByRoute[directRoute.Id] = DirectZone;
+
+        foreach (var route in Routes.Where(r => !r.IsBuiltInDirect))
+        {
+            var zone = new RouteZoneViewModel(route);
+            ProxyZones.Add(zone);
+            zonesByRoute[route.Id] = zone;
+        }
+
+        MissingRouteApps.Clear();
+        foreach (var app in Apps)
+        {
+            app.UpdateRouteAvailability(Routes);
+            if (!app.IsRouteMissing && zonesByRoute.TryGetValue(app.SelectedRouteId, out var targetZone))
+            {
+                targetZone.Apps.Add(app);
+            }
+            else
+            {
+                MissingRouteApps.Add(app);
+            }
+        }
+
+        MissingRoutePanel.Visibility = MissingRouteApps.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private static ImageSource? ExtractEntryIcon(AppEntry app)
@@ -205,11 +274,6 @@ public partial class MainWindow : Window
             ? app.TargetExecutablePath
             : (File.Exists(app.ResolvedPath) ? app.ResolvedPath : app.ShortcutPath);
         return NativeIconExtractor.ExtractIcon(path);
-    }
-
-    private void UpdateEmptyState()
-    {
-        EmptyStatePanel.Visibility = Apps.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SaveConfig()
@@ -309,6 +373,7 @@ public partial class MainWindow : Window
         _config.Routes.Add(route);
         var vm = new RouteItemViewModel(route, isDefault: false);
         Routes.Add(vm);
+        RebuildZones();
         SaveConfig();
         AppendLog($"已添加代理端口：{route.Name} ({route.ToEnvProxyUri()})");
         _ = ProbeSingleRouteAsync(vm);
@@ -343,7 +408,7 @@ public partial class MainWindow : Window
             item.IsDefault = item.Id.Equals(vm.Id, StringComparison.OrdinalIgnoreCase);
         }
         SaveConfig();
-        AppendLog($"已将默认新建线路设为：{vm.Name}");
+        AppendLog($"已将默认线路设为：{vm.Name}");
     }
 
     private void OnEditRouteClick(object sender, RoutedEventArgs e)
@@ -377,7 +442,7 @@ public partial class MainWindow : Window
             .ToList();
 
         var confirmMsg = affectedNames.Count > 0
-            ? $"确认删除代理线路「{vm.Name}」？\n\n以下 {affectedNames.Count} 个应用当前绑定了该线路：\n- {string.Join("\n- ", affectedNames)}\n\n删除后这些条目将标记为「线路已失效」（不会自动切为直连），需手动重选线路后才能启动。"
+            ? $"确认删除代理线路「{vm.Name}」？\n\n以下 {affectedNames.Count} 个应用当前绑定了该线路：\n- {string.Join("\n- ", affectedNames)}\n\n删除后这些图标将移至顶部提示区（不会自动切为直连），可拖入其他分区重新绑定。"
             : $"确认删除代理线路「{vm.Name}」？";
 
         if (MessageBox.Show(this, confirmMsg, "删除代理线路", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
@@ -393,79 +458,298 @@ public partial class MainWindow : Window
         }
 
         Routes.Remove(vm);
-        foreach (var app in Apps)
-        {
-            app.UpdateRouteAvailability(Routes);
-        }
-
+        RebuildZones();
         SaveConfig();
-        AppendLog($"已删除线路：{vm.Name}" + (affectedNames.Count > 0 ? $"；{affectedNames.Count} 个关联应用已标为线路失效" : string.Empty));
+        AppendLog($"已删除线路：{vm.Name}" + (affectedNames.Count > 0 ? $"；{affectedNames.Count} 个关联应用待重选分区" : string.Empty));
     }
 
-    private void OnWindowDragEnter(object sender, DragEventArgs e)
+    private void ClearAllDropHighlights()
     {
-        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+        DirectZone.IsDragOver = false;
+        foreach (var zone in ProxyZones)
+            zone.IsDragOver = false;
+        foreach (var app in Apps)
+            app.IsDropTarget = false;
+    }
+
+    private void OnZoneDragEnterOver(object sender, DragEventArgs e)
+    {
+        if (e.Handled || sender is not Border { Tag: RouteZoneViewModel targetZone })
+            return;
+
+        if (e.Data.GetDataPresent(InternalAppDragFormat))
+        {
+            e.Effects = DragDropEffects.Move;
+            ClearAllDropHighlights();
+            targetZone.IsDragOver = true;
+            e.Handled = true;
+        }
+        else if (e.Data.GetDataPresent(DataFormats.FileDrop))
         {
             e.Effects = DragDropEffects.Copy;
-            if (TryFindResource("AccentBlueBrush") is Brush accent)
-                DropZoneBorder.BorderBrush = accent;
-            if (TryFindResource("BgDropZoneHoverBrush") is Brush hoverBg)
-                DropZoneBorder.Background = hoverBg;
+            ClearAllDropHighlights();
+            targetZone.IsDragOver = true;
+            e.Handled = true;
         }
         else
         {
             e.Effects = DragDropEffects.None;
+            e.Handled = true;
         }
-        e.Handled = true;
     }
 
-    private void OnWindowDragLeave(object sender, DragEventArgs e)
+    private void OnZoneDragLeave(object sender, DragEventArgs e)
     {
-        ResetDropZoneStyle();
+        if (sender is not Border { Tag: RouteZoneViewModel targetZone } border)
+            return;
+
+        var pos = e.GetPosition(border);
+        if (pos.X < 0 || pos.Y < 0 || pos.X > border.ActualWidth || pos.Y > border.ActualHeight)
+        {
+            targetZone.IsDragOver = false;
+        }
+    }
+
+    private void OnZoneDrop(object sender, DragEventArgs e)
+    {
+        if (e.Handled)
+            return;
+
+        ClearAllDropHighlights();
+        if (sender is not Border { Tag: RouteZoneViewModel targetZone })
+            return;
+
+        if (e.Data.GetDataPresent(InternalAppDragFormat) &&
+            e.Data.GetData(InternalAppDragFormat) is string appId)
+        {
+            var appVm = Apps.FirstOrDefault(a => a.Id.Equals(appId, StringComparison.OrdinalIgnoreCase));
+            if (appVm is not null)
+                MoveAppToZone(appVm, targetZone.RouteId);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
+            e.Data.GetData(DataFormats.FileDrop) is string[] files &&
+            files.Length > 0)
+        {
+            ImportPaths(files, targetZone.RouteId);
+            e.Handled = true;
+        }
+    }
+
+    private void OnAppTileDragEnterOver(object sender, DragEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: AppItemViewModel targetVm })
+            return;
+
+        // Let OS file drops bubble straight to the enclosing zone border.
+        if (!e.Data.GetDataPresent(InternalAppDragFormat))
+            return;
+
+        if (e.Data.GetData(InternalAppDragFormat) is string appId &&
+            !appId.Equals(targetVm.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            e.Effects = DragDropEffects.Move;
+            ClearAllDropHighlights();
+            targetVm.IsDropTarget = true;
+            e.Handled = true;
+        }
+    }
+
+    private void OnAppTileDragLeave(object sender, DragEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: AppItemViewModel targetVm })
+            targetVm.IsDropTarget = false;
+    }
+
+    private void OnAppTileDrop(object sender, DragEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: AppItemViewModel targetVm })
+            return;
+
+        if (!e.Data.GetDataPresent(InternalAppDragFormat))
+            return;
+
+        ClearAllDropHighlights();
+        e.Handled = true;
+
+        if (e.Data.GetData(InternalAppDragFormat) is not string appId)
+            return;
+
+        var draggedVm = Apps.FirstOrDefault(a => a.Id.Equals(appId, StringComparison.OrdinalIgnoreCase));
+        if (draggedVm is null || ReferenceEquals(draggedVm, targetVm))
+            return;
+
+        ReorderOrMoveAppBeforeTarget(draggedVm, targetVm);
+    }
+
+    private void OnWindowDragEnter(object sender, DragEventArgs e)
+    {
+        if (e.Handled)
+            return;
+
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            e.Effects = DragDropEffects.Copy;
+        else
+            e.Effects = DragDropEffects.None;
     }
 
     private void OnWindowDrop(object sender, DragEventArgs e)
     {
-        ResetDropZoneStyle();
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+        ClearAllDropHighlights();
+        if (e.Handled || !e.Data.GetDataPresent(DataFormats.FileDrop))
             return;
+
+        var fallbackRouteId = Routes.FirstOrDefault(r => r.Id.Equals(_config.DefaultRouteId, StringComparison.OrdinalIgnoreCase))?.Id
+                              ?? Routes.FirstOrDefault(r => !r.IsBuiltInDirect)?.Id
+                              ?? RouteNode.DirectRouteId;
 
         if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
         {
-            ImportPaths(files);
+            ImportPaths(files, fallbackRouteId);
+            e.Handled = true;
         }
-        e.Handled = true;
     }
 
-    private void ResetDropZoneStyle()
+    private async void OnAppTileMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (TryFindResource("BorderDropZoneBrush") is Brush border)
-            DropZoneBorder.BorderBrush = border;
-        if (TryFindResource("BgDropZoneBrush") is Brush bg)
-            DropZoneBorder.Background = bg;
+        if (sender is not FrameworkElement { DataContext: AppItemViewModel vm })
+            return;
+
+        if (e.ClickCount == 2)
+        {
+            _dragCandidate = null;
+            e.Handled = true;
+            await LaunchAppByViewModelAsync(vm);
+            return;
+        }
+
+        if (e.ClickCount == 1)
+        {
+            _dragStartPoint = e.GetPosition(this);
+            _dragCandidate = vm;
+        }
     }
 
-    private void OnAddFilesClick(object sender, RoutedEventArgs e)
+    private void OnAppTileMouseMove(object sender, MouseEventArgs e)
     {
+        if (_dragCandidate is null || e.LeftButton != MouseButtonState.Pressed)
+            return;
+
+        var current = e.GetPosition(this);
+        if (Math.Abs(current.X - _dragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(current.Y - _dragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
+        {
+            return;
+        }
+
+        var vm = _dragCandidate;
+        _dragCandidate = null;
+
+        if (sender is DependencyObject dragSource)
+        {
+            try
+            {
+                DragDrop.DoDragDrop(dragSource, new DataObject(InternalAppDragFormat, vm.Id), DragDropEffects.Move);
+            }
+            finally
+            {
+                ClearAllDropHighlights();
+            }
+        }
+    }
+
+    private void OnAppTileMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        _dragCandidate = null;
+    }
+
+    private void ReorderOrMoveAppBeforeTarget(AppItemViewModel draggedVm, AppItemViewModel targetVm)
+    {
+        var routeChanged = !draggedVm.SelectedRouteId.Equals(targetVm.SelectedRouteId, StringComparison.OrdinalIgnoreCase)
+                           || draggedVm.IsRouteMissing;
+
+        if (routeChanged)
+            draggedVm.SyncRouteSelectionSilently(targetVm.SelectedRouteId, Routes);
+
+        var oldIdx = Apps.IndexOf(draggedVm);
+        var targetIdx = Apps.IndexOf(targetVm);
+        if (oldIdx >= 0 && targetIdx >= 0 && oldIdx != targetIdx)
+            Apps.Move(oldIdx, targetIdx);
+
+        RebuildZones();
+        SaveConfig();
+
+        if (routeChanged)
+        {
+            var targetRouteName = Routes.FirstOrDefault(r => r.Id.Equals(targetVm.SelectedRouteId, StringComparison.OrdinalIgnoreCase))?.Name
+                                  ?? targetVm.SelectedRouteId;
+            var runningHint = draggedVm.IsRunning ? "（当前正在运行，下次重启或 Kill 残留后生效）" : string.Empty;
+            AppendLog($"已切换连接方式：{draggedVm.Name} → {targetRouteName}{runningHint}");
+        }
+        else
+        {
+            AppendLog($"已调整图标顺序：{draggedVm.Name}");
+        }
+    }
+
+    private void MoveAppToZone(AppItemViewModel vm, string targetRouteId)
+    {
+        var routeChanged = !vm.SelectedRouteId.Equals(targetRouteId, StringComparison.OrdinalIgnoreCase) || vm.IsRouteMissing;
+        if (!routeChanged)
+        {
+            var oldIdx = Apps.IndexOf(vm);
+            if (oldIdx >= 0 && oldIdx < Apps.Count - 1)
+            {
+                Apps.Move(oldIdx, Apps.Count - 1);
+                RebuildZones();
+                SaveConfig();
+                AppendLog($"已调整图标顺序：{vm.Name}");
+            }
+            return;
+        }
+
+        var targetRoute = Routes.FirstOrDefault(r => r.Id.Equals(targetRouteId, StringComparison.OrdinalIgnoreCase));
+        if (targetRoute is null)
+            return;
+
+        vm.SyncRouteSelectionSilently(targetRouteId, Routes);
+        RebuildZones();
+        SaveConfig();
+
+        var runningHint = vm.IsRunning ? "（当前正在运行，下次重启或 Kill 残留后生效）" : string.Empty;
+        AppendLog($"已切换连接方式：{vm.Name} → {targetRoute.Name}{runningHint}");
+    }
+
+    private void OnAddFilesToZoneClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: RouteZoneViewModel targetZone })
+            return;
+
         var dlg = new OpenFileDialog
         {
-            Title = "选择要添加的应用或脚本",
+            Title = $"添加应用到：{targetZone.Name}",
             Filter = "支持的文件 (*.exe;*.lnk;*.bat;*.cmd)|*.exe;*.lnk;*.bat;*.cmd|全部文件 (*.*)|*.*",
             Multiselect = true,
             CheckFileExists = true
         };
         if (dlg.ShowDialog(this) == true)
-            ImportPaths(dlg.FileNames);
+            ImportPaths(dlg.FileNames, targetZone.RouteId);
     }
 
-    private void ImportPaths(IEnumerable<string> paths)
+    private void ImportPaths(IEnumerable<string> paths, string targetRouteId)
     {
+        var targetRoute = Routes.FirstOrDefault(r => r.Id.Equals(targetRouteId, StringComparison.OrdinalIgnoreCase));
+        var effectiveRouteId = targetRoute?.Id ?? RouteNode.DirectRouteId;
+        var zoneName = targetRoute?.Name ?? effectiveRouteId;
+
         var added = 0;
         var errors = new List<string>();
 
         foreach (var path in paths)
         {
-            var res = _pathResolver.ImportDroppedFile(path, _config.DefaultRouteId, _config.ExtraProtectedExecutables);
+            var res = _pathResolver.ImportDroppedFile(path, effectiveRouteId, _config.ExtraProtectedExecutables);
             if (!res.Success || res.Entry is null)
             {
                 errors.Add($"{Path.GetFileName(path)}: {res.ErrorMessage}");
@@ -474,11 +758,12 @@ public partial class MainWindow : Window
             }
 
             var duplicate = Apps.Any(a =>
+                a.Model.DefaultRouteId.Equals(effectiveRouteId, StringComparison.OrdinalIgnoreCase) &&
                 a.Model.ResolvedPath.Equals(res.Entry.ResolvedPath, StringComparison.OrdinalIgnoreCase) &&
                 a.Model.BaseArguments.Equals(res.Entry.BaseArguments, StringComparison.OrdinalIgnoreCase));
             if (duplicate)
             {
-                AppendLog($"[已存在] 跳过重复条目：{res.Entry.Name}");
+                AppendLog($"[已存在] 「{zoneName}」内已存在：{res.Entry.Name}");
                 continue;
             }
 
@@ -491,13 +776,13 @@ public partial class MainWindow : Window
             var targetNote = string.IsNullOrWhiteSpace(res.Entry.TargetExecutablePath)
                 ? string.Empty
                 : $"（已识别主程序：{res.Entry.TargetExecutablePath}）";
-            AppendLog($"已导入应用：{res.Entry.Name} -> {res.Entry.ResolvedPath}{targetNote}");
+            AppendLog($"已导入到「{zoneName}」：{res.Entry.Name}{targetNote}");
         }
 
         if (added > 0)
         {
+            RebuildZones();
             SaveConfig();
-            UpdateEmptyState();
             _ = RefreshRunningStatusAsync();
         }
 
@@ -508,16 +793,13 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnLaunchSelectedClick(object sender, RoutedEventArgs e)
+    private async Task LaunchAppByViewModelAsync(AppItemViewModel vm)
     {
-        if (sender is not Button { Tag: AppItemViewModel vm })
-            return;
-
         var routeVm = Routes.FirstOrDefault(r => r.Id.Equals(vm.SelectedRouteId, StringComparison.OrdinalIgnoreCase));
         if (routeVm is null)
         {
             vm.UpdateRouteAvailability(Routes);
-            const string msg = "当前条目所选线路不存在或已失效，已阻止启动（绝不悄悄切为直连），请先选择有效线路。";
+            const string msg = "当前应用所选线路不存在或已失效，已阻止启动（绝不悄悄切为直连），请先将其拖入有效分区。";
             AppendLog($"[中止] {vm.Name}: {msg}");
             MessageBox.Show(this, msg, "线路已失效", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
@@ -534,12 +816,6 @@ public partial class MainWindow : Window
                 var cur = Routes.FirstOrDefault(r => r.Id.Equals(capturedRouteId, StringComparison.OrdinalIgnoreCase));
                 return cur is not null && cur.Revision == capturedRev;
             });
-    }
-
-    private async void OnLaunchDirectClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: AppItemViewModel vm })
-            await LaunchAppAsync(vm, RouteNode.CreateDirect(), allowIfRunning: false, isRouteStillCurrent: null);
     }
 
     private async Task LaunchAppAsync(
@@ -684,9 +960,9 @@ public partial class MainWindow : Window
         AppendLog($"[路径同步] {vm.Name}: {resolution.Note}");
     }
 
-    private async void OnKillAppClick(object sender, RoutedEventArgs e)
+    private async void OnContextKillAppClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: AppItemViewModel vm })
+        if ((sender as MenuItem)?.DataContext is AppItemViewModel vm)
             await KillSingleAppAsync(vm, skipConfirm: false);
     }
 
@@ -796,16 +1072,21 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnEditAppClick(object sender, RoutedEventArgs e)
+    private void OnContextEditAppClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: AppItemViewModel vm })
+        if ((sender as MenuItem)?.DataContext is AppItemViewModel vm)
             OpenEditDialogForApp(vm);
     }
 
     private void OpenEditDialogForApp(AppItemViewModel vm, string? suggestedPath = null)
     {
         var routeModels = Routes.Select(r => r.Model).ToList();
-        var dlg = new AppEditDialog(vm.Model, routeModels, _config.ExtraProtectedExecutables, suggestedPath)
+        var dlg = new AppEditDialog(
+            vm.Model,
+            routeModels,
+            _config.ExtraProtectedExecutables,
+            suggestedPath,
+            vm.RunningBadgeText)
         {
             Owner = this
         };
@@ -829,19 +1110,20 @@ public partial class MainWindow : Window
 
         var icon = ExtractEntryIcon(vm.Model);
         vm.RefreshFromModel(icon, Routes);
+        RebuildZones();
         SaveConfig();
         AppendLog($"已更新应用配置：{vm.Name}");
         _ = RefreshRunningStatusAsync();
     }
 
-    private void OnRemoveAppClick(object sender, RoutedEventArgs e)
+    private void OnContextRemoveAppClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: AppItemViewModel vm })
+        if ((sender as MenuItem)?.DataContext is not AppItemViewModel vm)
             return;
 
         Apps.Remove(vm);
+        RebuildZones();
         SaveConfig();
-        UpdateEmptyState();
         AppendLog($"已从启动台移除：{vm.Name}（仅移除条目，未删除本地文件）");
     }
 

@@ -30,6 +30,7 @@ internal static class Program
         Run("10. ScriptTargetDetector_DetectsRealExeAndSkipsSharedRuntimes", TestScriptTargetDetector);
         Run("11. ProcessTracker_PersistsAcrossRestartAndPrunesStalePids", TestProcessTrackerPersistenceAndScriptTarget);
         Run("12. WindowsProcessRuntime_HandlesZeroMatchesAndSelfQuery", TestWindowsProcessRuntime);
+        Run("13. SingleInstanceChannel_BlocksDuplicateAndSignalsPrimary", TestSingleInstanceChannel);
 
         Console.WriteLine($"=== 总结: 通过 {_passed} / 失败 {_failed} ===");
         return _failed == 0 ? 0 : 1;
@@ -719,6 +720,24 @@ internal static class Program
         AssertEqual(ProcessQueryStatus.Complete, selfResult.Status, $"Self query failed: {selfResult.Error}");
         AssertTrue(selfResult.Processes.Any(p => p.Pid == Environment.ProcessId),
             $"Self PID {Environment.ProcessId} ({selfExe}) must be present in ListProcesses result");
+    }
+
+    private static void TestSingleInstanceChannel()
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        var mutexName = $@"Local\AegisDivina_Test_Mutex_{suffix}";
+        var eventName = $@"Local\AegisDivina_Test_Wake_{suffix}";
+
+        using var primary = new SingleInstanceChannel(mutexName, eventName);
+        using var secondary = new SingleInstanceChannel(mutexName, eventName);
+        using var activated = new ManualResetEventSlim(false);
+
+        AssertTrue(primary.TryAcquirePrimary(), "Primary instance must acquire mutex");
+        primary.StartListening(() => activated.Set());
+
+        AssertTrue(!secondary.TryAcquirePrimary(), "Secondary instance must be blocked by primary mutex");
+        AssertTrue(secondary.SignalExistingPrimary(), "Secondary instance must signal existing primary wake event");
+        AssertTrue(activated.Wait(TimeSpan.FromSeconds(2)), "Primary listener must receive wake signal within 2s");
     }
 
     private sealed class FakeProcessStarter : IProcessStarter

@@ -10,16 +10,92 @@
         AllowDrop="True"
         DragEnter="OnWindowDragEnter"
         DragOver="OnWindowDragEnter"
-        DragLeave="OnWindowDragLeave"
         Drop="OnWindowDrop"
+        Style="{StaticResource ThemedWindowStyle}"
         WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <DataTemplate x:Key="AppIconTileTemplate">
+            <Border Width="94"
+                    Margin="4"
+                    Padding="6,8,6,6"
+                    CornerRadius="8"
+                    BorderThickness="1"
+                    Cursor="Hand"
+                    AllowDrop="True"
+                    ToolTip="{Binding IconTileTooltip}"
+                    PreviewMouseLeftButtonDown="OnAppTileMouseLeftButtonDown"
+                    MouseMove="OnAppTileMouseMove"
+                    MouseLeftButtonUp="OnAppTileMouseLeftButtonUp"
+                    DragEnter="OnAppTileDragEnterOver"
+                    DragOver="OnAppTileDragEnterOver"
+                    DragLeave="OnAppTileDragLeave"
+                    Drop="OnAppTileDrop">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="Transparent" />
+                        <Setter Property="BorderBrush" Value="Transparent" />
+                        <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource ComboHoverBgBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsDropTarget}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource BgDropZoneHoverBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource AccentBlueBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Border.ContextMenu>
+                    <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                        <MenuItem Header="⚙ 编辑" Click="OnContextEditAppClick" />
+                        <MenuItem Header="☠ Kill 残留" Click="OnContextKillAppClick" />
+                        <Separator Style="{StaticResource ThemedMenuSeparator}" />
+                        <MenuItem Header="✕ 移除" Click="OnContextRemoveAppClick" />
+                    </ContextMenu>
+                </Border.ContextMenu>
+                <StackPanel HorizontalAlignment="Center">
+                    <Grid Width="52" Height="52" HorizontalAlignment="Center">
+                        <Border Width="52"
+                                Height="52"
+                                CornerRadius="12"
+                                Background="{DynamicResource BgIconWellBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="1">
+                            <Image Source="{Binding Icon}"
+                                   Width="36"
+                                   Height="36"
+                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Border>
+                        <Ellipse Width="11"
+                                 Height="11"
+                                 HorizontalAlignment="Right"
+                                 VerticalAlignment="Top"
+                                 Margin="0,-2,-2,0"
+                                 Fill="{DynamicResource BadgeGreenBorderBrush}"
+                                 Stroke="{DynamicResource BgCardBrush}"
+                                 StrokeThickness="1.5"
+                                 Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}" />
+                    </Grid>
+                    <TextBlock Text="{Binding Name}"
+                               Margin="0,6,0,0"
+                               FontSize="12"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               MaxHeight="34"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
+
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="12" />
             <RowDefinition Height="*" />
             <RowDefinition Height="12" />
-            <RowDefinition Height="130" />
+            <RowDefinition Height="120" />
         </Grid.RowDefinitions>
 
         <!-- Header -->
@@ -50,10 +126,10 @@
                                 Padding="7,2"
                                 Margin="10,0,0,0"
                                 VerticalAlignment="Center">
-                            <TextBlock Text="v1.0 · 多 VPN 启动器" FontSize="11" Foreground="{DynamicResource BadgeBlueFgBrush}" />
+                            <TextBlock Text="v1.1 · 多 VPN 启动器" FontSize="11" Foreground="{DynamicResource BadgeBlueFgBrush}" />
                         </Border>
                     </StackPanel>
-                    <TextBlock Text="支持 Clash Verge / Mihomo / v2rayN / Sing-box 等多 VPN 端口与直连启动 · 路径自愈 · 最小化进托盘"
+                    <TextBlock Text="拖入对应端口或直连区即生效 · 双击图标启动 · 右键编辑/Kill/移除 · 拖动图标排序或跨区切换"
                                Foreground="{DynamicResource TextMutedBrush}"
                                FontSize="12"
                                Margin="0,4,0,0" />
@@ -75,7 +151,7 @@
                             Margin="0,0,8,0"
                             Style="{StaticResource GhostButton}" />
                     <Button x:Name="RefreshStatusButton"
-                            Content="↻ 刷新运行状态"
+                            Content="↻ 刷新状态"
                             Click="OnRefreshStatusClick"
                             Margin="0,0,10,0"
                             Style="{StaticResource GhostButton}" />
@@ -91,7 +167,7 @@
         <!-- Main Body -->
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="340" />
+                <ColumnDefinition Width="290" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
@@ -102,7 +178,7 @@
                     BorderBrush="{DynamicResource BorderSubtleBrush}"
                     BorderThickness="1"
                     CornerRadius="10"
-                    Padding="14">
+                    Padding="12">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -119,7 +195,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Text="出口线路管理" FontSize="15" FontWeight="Bold" />
-                            <TextBlock Text="内置直连 + 多自定义 VPN 端口" Foreground="{DynamicResource TextMutedBrush}" FontSize="11" />
+                            <TextBlock Text="内置直连 + 多自定义端口" Foreground="{DynamicResource TextMutedBrush}" FontSize="11" />
                         </StackPanel>
                         <Button Grid.Column="1"
                                 Content="+ 添加端口"
@@ -136,7 +212,7 @@
                                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                                             BorderThickness="1"
                                             CornerRadius="8"
-                                            Padding="11,9"
+                                            Padding="10,8"
                                             Margin="0,0,0,8">
                                         <StackPanel>
                                             <Grid>
@@ -147,72 +223,73 @@
                                                 </Grid.ColumnDefinitions>
 
                                                 <Ellipse Grid.Column="0"
-                                                         Width="9"
-                                                         Height="9"
+                                                         Width="8"
+                                                         Height="8"
                                                          Fill="{Binding StatusBrush}"
                                                          VerticalAlignment="Center"
-                                                         Margin="0,0,8,0" />
+                                                         Margin="0,0,7,0" />
 
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding Name}"
                                                                FontWeight="SemiBold"
+                                                               FontSize="12.5"
                                                                TextTrimming="CharacterEllipsis"
-                                                               MaxWidth="150" />
+                                                               MaxWidth="135" />
                                                     <Border Background="{DynamicResource BadgeGreenBgBrush}"
                                                             BorderBrush="{DynamicResource BadgeGreenBorderBrush}"
                                                             BorderThickness="1"
                                                             CornerRadius="4"
-                                                            Padding="5,1"
-                                                            Margin="6,0,0,0"
+                                                            Padding="4,1"
+                                                            Margin="5,0,0,0"
                                                             Visibility="{Binding IsDefault, Converter={StaticResource BoolToVis}}">
-                                                        <TextBlock Text="默认" FontSize="10" Foreground="{DynamicResource BadgeGreenFgBrush}" />
+                                                        <TextBlock Text="默认" FontSize="9.5" Foreground="{DynamicResource BadgeGreenFgBrush}" />
                                                     </Border>
                                                 </StackPanel>
 
                                                 <TextBlock Grid.Column="2"
                                                            Text="{Binding StatusText}"
-                                                           FontSize="11"
+                                                           FontSize="10.5"
                                                            Foreground="{Binding StatusBrush}"
                                                            VerticalAlignment="Center" />
                                             </Grid>
 
                                             <TextBlock Text="{Binding EndpointSummary}"
                                                        FontFamily="Consolas, monospace"
-                                                       FontSize="11"
+                                                       FontSize="10.5"
                                                        Foreground="{DynamicResource TextMutedBrush}"
-                                                       Margin="17,4,0,8"
+                                                       Margin="15,3,0,7"
                                                        TextTrimming="CharacterEllipsis" />
 
-                                            <StackPanel Orientation="Horizontal" Margin="17,0,0,0">
+                                            <StackPanel Orientation="Horizontal" Margin="15,0,0,0">
                                                 <Button Content="测速"
                                                         Tag="{Binding}"
                                                         Click="OnProbeRouteClick"
                                                         Style="{StaticResource GhostButton}"
-                                                        Padding="8,3"
-                                                        FontSize="11"
-                                                        Margin="0,0,6,0"
+                                                        Padding="7,2"
+                                                        FontSize="10.5"
+                                                        Margin="0,0,5,0"
                                                         Visibility="{Binding CanEditOrDelete, Converter={StaticResource BoolToVis}}" />
                                                 <Button Content="设默认"
                                                         Tag="{Binding}"
                                                         Click="OnSetDefaultRouteClick"
                                                         Style="{StaticResource GhostButton}"
-                                                        Padding="8,3"
-                                                        FontSize="11"
-                                                        Margin="0,0,6,0" />
+                                                        Padding="7,2"
+                                                        FontSize="10.5"
+                                                        Margin="0,0,5,0" />
                                                 <Button Content="编辑"
                                                         Tag="{Binding}"
                                                         Click="OnEditRouteClick"
                                                         Style="{StaticResource GhostButton}"
-                                                        Padding="8,3"
-                                                        FontSize="11"
-                                                        Margin="0,0,6,0"
+                                                        Padding="7,2"
+                                                        FontSize="10.5"
+                                                        Margin="0,0,5,0"
                                                         Visibility="{Binding CanEditOrDelete, Converter={StaticResource BoolToVis}}" />
                                                 <Button Content="删"
                                                         Tag="{Binding}"
                                                         Click="OnDeleteRouteClick"
                                                         Style="{StaticResource DangerOutlineButton}"
-                                                        Padding="8,3"
-                                                        FontSize="11"
+                                                        Padding="7,2"
+                                                        FontSize="10.5"
                                                         Visibility="{Binding CanEditOrDelete, Converter={StaticResource BoolToVis}}" />
                                             </StackPanel>
                                         </StackPanel>
@@ -227,262 +304,317 @@
                             BorderBrush="{DynamicResource BorderNoticeBrush}"
                             BorderThickness="1"
                             CornerRadius="8"
-                            Padding="10,8">
-                        <TextBlock FontSize="11" Foreground="{DynamicResource TextNoticeBrush}" TextWrapping="Wrap">
-                            安全边界：代理端口不通或线路失效时立即中止，绝不悄悄回退直连；受保护端口、原生 VPN 核心与专用客户端禁止纳管或终止。注意：直连仅注入直连参数与清空环境变量，无法覆盖系统级强制分流工具（如 Proxifier）。
+                            Padding="9,7">
+                        <TextBlock FontSize="10.5" Foreground="{DynamicResource TextNoticeBrush}" TextWrapping="Wrap">
+                            安全边界：代理端口不通或线路失效时立即中止，绝不悄悄回退直连；受保护端口、原生 VPN 核心与专用客户端禁止纳管或终止。直连无法覆盖系统级强制分流工具（如 Proxifier）。
                         </TextBlock>
                     </Border>
                 </Grid>
             </Border>
 
-            <!-- Right Column: Managed Apps Launchpad -->
-            <Border Grid.Column="2"
-                    Background="{DynamicResource BgSurfaceBrush}"
-                    BorderBrush="{DynamicResource BorderSubtleBrush}"
-                    BorderThickness="1"
-                    CornerRadius="10"
-                    Padding="14">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="12" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
+            <!-- Right Column: Segmented Multi-Port & Direct Icon Zones -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="1.8*" MinHeight="160" />
+                    <RowDefinition Height="10" />
+                    <RowDefinition Height="1*" MinHeight="145" />
+                </Grid.RowDefinitions>
 
-                    <!-- Drag & Drop Zone -->
-                    <Border x:Name="DropZoneBorder"
-                            Grid.Row="0"
-                            Background="{DynamicResource BgDropZoneBrush}"
-                            BorderBrush="{DynamicResource BorderDropZoneBrush}"
-                            BorderThickness="1.5"
-                            CornerRadius="8"
-                            Padding="14,12">
-                        <Grid>
+                <!-- Optional Missing-Route Recovery Strip -->
+                <Border x:Name="MissingRoutePanel"
+                        Grid.Row="0"
+                        Background="{DynamicResource BgWarnBannerBrush}"
+                        BorderBrush="{DynamicResource BorderWarnBannerBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="12,8"
+                        Margin="0,0,0,10"
+                        Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock Text="⚠ 以下应用原绑定线路已删除，请将其图标拖入下方任意端口或直连分区："
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextWarnBannerBrush}"
+                                   Margin="0,0,0,4" />
+                        <ItemsControl x:Name="MissingRouteItemsControl"
+                                      ItemTemplate="{StaticResource AppIconTileTemplate}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <!-- Upper Split: Multi-Port Proxy Zones -->
+                <Border Grid.Row="1"
+                        Background="{DynamicResource BgSurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="12">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="8" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="📥 将 .exe / .lnk / .bat / .cmd 拖入此处添加到启动台"
-                                           FontSize="14"
-                                           FontWeight="SemiBold" />
-                                <TextBlock Text="自动同步快捷方式与脚本真实主程序 (.exe)、支持微软商店与 app-x.y.z 升级路径自愈"
-                                           Foreground="{DynamicResource TextMutedBrush}"
-                                           FontSize="11"
-                                           Margin="0,3,0,0" />
-                            </StackPanel>
-                            <Button Grid.Column="1"
-                                    Content="+ 添加文件..."
-                                    Click="OnAddFilesClick"
-                                    Style="{StaticResource PrimaryButton}"
-                                    VerticalAlignment="Center" />
+                            <TextBlock Text="多端口代理区" FontSize="14.5" FontWeight="Bold" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1"
+                                       Text="将 .exe / .lnk / .bat / .cmd 直接拖入对应端口区域 · 双击图标启动 · 拖动图标跨区切换"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       FontSize="11"
+                                       Margin="10,0,0,0"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
                         </Grid>
-                    </Border>
 
-                    <!-- Apps List -->
-                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-                        <Grid>
-                            <ItemsControl x:Name="AppsItemsControl">
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="ProxyZonesItemsControl">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Background="{DynamicResource BgCardBrush}"
-                                                BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                                BorderThickness="1"
+                                        <Border AllowDrop="True"
+                                                Tag="{Binding}"
+                                                BorderThickness="1.5"
                                                 CornerRadius="8"
-                                                Padding="12,10"
-                                                Margin="0,0,0,10">
+                                                Padding="10,8"
+                                                Margin="0,0,0,8"
+                                                DragEnter="OnZoneDragEnterOver"
+                                                DragOver="OnZoneDragEnterOver"
+                                                DragLeave="OnZoneDragLeave"
+                                                Drop="OnZoneDrop">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="{DynamicResource BgCardBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsDragOver}" Value="True">
+                                                            <Setter Property="Background" Value="{DynamicResource BgDropZoneHoverBrush}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentBlueBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
                                             <Grid>
                                                 <Grid.RowDefinitions>
                                                     <RowDefinition Height="Auto" />
-                                                    <RowDefinition Height="10" />
-                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="6" />
+                                                    <RowDefinition Height="*" MinHeight="96" />
                                                 </Grid.RowDefinitions>
 
-                                                <!-- Row 1: App Metadata -->
                                                 <Grid Grid.Row="0">
                                                     <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="42" />
+                                                        <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-
-                                                    <Border Grid.Column="0"
-                                                            Width="34"
-                                                            Height="34"
-                                                            CornerRadius="6"
-                                                            Background="{DynamicResource BgIconWellBrush}"
-                                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                                            BorderThickness="1"
-                                                            HorizontalAlignment="Left"
-                                                            VerticalAlignment="Center">
-                                                        <Image Source="{Binding Icon}"
-                                                               Width="24"
-                                                               Height="24"
-                                                               RenderOptions.BitmapScalingMode="HighQuality" />
-                                                    </Border>
-
-                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding Name}"
-                                                                       FontSize="14"
-                                                                       FontWeight="Bold"
-                                                                       Margin="0,0,8,0" />
-                                                            <Border Background="{DynamicResource BadgeNeutralBgBrush}"
-                                                                    CornerRadius="4"
-                                                                    Padding="6,1"
-                                                                    Margin="0,0,6,0">
-                                                                <TextBlock Text="{Binding KindLabel}" FontSize="10" Foreground="{DynamicResource BadgeNeutralFgBrush}" />
-                                                            </Border>
-                                                            <Border Background="{DynamicResource BadgeBlueBgBrush}"
-                                                                    CornerRadius="4"
-                                                                    Padding="6,1"
-                                                                    Margin="0,0,6,0"
-                                                                    Visibility="{Binding IsChromiumLike, Converter={StaticResource BoolToVis}}">
-                                                                <TextBlock Text="Chromium" FontSize="10" Foreground="{DynamicResource BadgeBlueFgBrush}" />
-                                                            </Border>
-                                                            <Border Background="{DynamicResource BadgeBlueBgBrush}"
-                                                                    CornerRadius="4"
-                                                                    Padding="6,1"
-                                                                    Margin="0,0,6,0"
-                                                                    ToolTip="{Binding TargetExecutableTooltip}"
-                                                                    Visibility="{Binding HasTargetExecutable, Converter={StaticResource BoolToVis}}">
-                                                                <TextBlock Text="已关联主程序" FontSize="10" Foreground="{DynamicResource BadgeBlueFgBrush}" />
-                                                            </Border>
-                                                            <Border Background="{DynamicResource BadgePurpleBgBrush}"
-                                                                    CornerRadius="4"
-                                                                    Padding="6,1"
-                                                                    Margin="0,0,6,0"
-                                                                    ToolTip="{Binding CompanionTooltip}"
-                                                                    Visibility="{Binding HasCompanionScript, Converter={StaticResource BoolToVis}}">
-                                                                <TextBlock Text="含伴随脚本" FontSize="10" Foreground="{DynamicResource BadgePurpleFgBrush}" />
-                                                            </Border>
-                                                            <Border Background="{DynamicResource BadgeGreenBgBrush}"
-                                                                    CornerRadius="4"
-                                                                    Padding="6,1"
-                                                                    Margin="0,0,6,0"
-                                                                    Visibility="{Binding PathUpgradedBadge, Converter={StaticResource BoolToVis}}">
-                                                                <TextBlock Text="路径已同步" FontSize="10" Foreground="{DynamicResource BadgeGreenFgBrush}" />
-                                                            </Border>
-                                                            <Border Background="{DynamicResource BgWarnBannerBrush}"
-                                                                    BorderBrush="{DynamicResource BorderWarnBannerBrush}"
-                                                                    BorderThickness="1"
-                                                                    CornerRadius="4"
-                                                                    Padding="6,1"
-                                                                    Visibility="{Binding IsRouteMissing, Converter={StaticResource BoolToVis}}">
-                                                                <TextBlock Text="⚠ 线路已失效，请重选" FontSize="10" Foreground="{DynamicResource TextWarnBannerBrush}" />
-                                                            </Border>
-                                                        </WrapPanel>
-
-                                                        <TextBlock Text="{Binding ResolvedPath}"
-                                                                   ToolTip="{Binding ResolvedPath}"
+                                                    <Ellipse Grid.Column="0"
+                                                             Width="8"
+                                                             Height="8"
+                                                             Fill="{Binding Route.StatusBrush}"
+                                                             VerticalAlignment="Center"
+                                                             Margin="0,0,7,0" />
+                                                    <StackPanel Grid.Column="1"
+                                                                Orientation="Horizontal"
+                                                                VerticalAlignment="Center"
+                                                                ToolTip="{Binding Route.EndpointSummary}">
+                                                        <TextBlock Text="{Binding Route.Name}"
+                                                                   FontWeight="SemiBold"
+                                                                   FontSize="13" />
+                                                        <TextBlock Text="{Binding Route.ZoneEndpointHint}"
                                                                    FontFamily="Consolas, monospace"
-                                                                   FontSize="11"
+                                                                   FontSize="10.5"
                                                                    Foreground="{DynamicResource TextMutedBrush}"
+                                                                   Margin="8,0,0,0"
+                                                                   VerticalAlignment="Center"
                                                                    TextTrimming="CharacterEllipsis"
-                                                                   Margin="0,3,10,0" />
+                                                                   Visibility="{Binding Route.HasZoneEndpointHint, Converter={StaticResource BoolToVis}}" />
                                                     </StackPanel>
-
-                                                    <Border Grid.Column="2"
-                                                            CornerRadius="12"
-                                                            Padding="9,3"
+                                                    <TextBlock Grid.Column="2"
+                                                               Text="{Binding Route.StatusText}"
+                                                               FontSize="11"
+                                                               Foreground="{Binding Route.StatusBrush}"
+                                                               Margin="8,0"
+                                                               VerticalAlignment="Center" />
+                                                    <Border Grid.Column="3"
+                                                            Background="{DynamicResource BadgeNeutralBgBrush}"
+                                                            CornerRadius="10"
+                                                            Padding="7,1"
+                                                            Margin="0,0,6,0"
                                                             VerticalAlignment="Center">
-                                                        <Border.Style>
-                                                            <Style TargetType="Border">
-                                                                <Setter Property="Background" Value="{DynamicResource BadgeIdleBgBrush}" />
-                                                                <Setter Property="BorderBrush" Value="{DynamicResource BadgeIdleBorderBrush}" />
-                                                                <Setter Property="BorderThickness" Value="1" />
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding IsRunning}" Value="True">
-                                                                        <Setter Property="Background" Value="{DynamicResource BadgeGreenBgBrush}" />
-                                                                        <Setter Property="BorderBrush" Value="{DynamicResource BadgeGreenBorderBrush}" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </Border.Style>
-                                                        <TextBlock Text="{Binding RunningBadgeText}" FontSize="11">
-                                                            <TextBlock.Style>
-                                                                <Style TargetType="TextBlock">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource BadgeIdleFgBrush}" />
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding IsRunning}" Value="True">
-                                                                            <Setter Property="Foreground" Value="{DynamicResource BadgeGreenFgBrush}" />
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </TextBlock.Style>
-                                                        </TextBlock>
+                                                        <TextBlock Text="{Binding AppCount}"
+                                                                   FontSize="10.5"
+                                                                   Foreground="{DynamicResource BadgeNeutralFgBrush}" />
                                                     </Border>
+                                                    <Button Grid.Column="4"
+                                                            Content="+"
+                                                            Tag="{Binding}"
+                                                            Click="OnAddFilesToZoneClick"
+                                                            Style="{StaticResource GhostButton}"
+                                                            Padding="7,1"
+                                                            FontSize="12"
+                                                            ToolTip="浏览添加应用到此端口" />
                                                 </Grid>
 
-                                                <!-- Row 2: Route Picker + Action Buttons -->
                                                 <Grid Grid.Row="2">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="235" />
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-
-                                                    <ComboBox Grid.Column="0"
-                                                              ItemsSource="{Binding DataContext.Routes, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                              DisplayMemberPath="Name"
-                                                              SelectedValuePath="Id"
-                                                              SelectedValue="{Binding SelectedRouteId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-
-                                                    <StackPanel Grid.Column="2" Orientation="Horizontal">
-                                                        <Button Content="▶ 启动"
-                                                                Tag="{Binding}"
-                                                                Click="OnLaunchSelectedClick"
-                                                                Style="{StaticResource PrimaryButton}"
-                                                                Margin="0,0,6,0" />
-                                                        <Button Content="⚡ 直连"
-                                                                Tag="{Binding}"
-                                                                Click="OnLaunchDirectClick"
-                                                                Style="{StaticResource DirectButton}"
-                                                                Margin="0,0,6,0"
-                                                                ToolTip="显式以直连参数和空代理环境启动（无法覆盖外部强制代理规则）" />
-                                                        <Button Content="☠ Kill 残留"
-                                                                Tag="{Binding}"
-                                                                Click="OnKillAppClick"
-                                                                Style="{StaticResource DangerOutlineButton}"
-                                                                Margin="0,0,6,0" />
-                                                        <Button Content="⚙ 编辑"
-                                                                Tag="{Binding}"
-                                                                Click="OnEditAppClick"
-                                                                Style="{StaticResource GhostButton}"
-                                                                Margin="0,0,6,0" />
-                                                        <Button Content="✕ 移除"
-                                                                Tag="{Binding}"
-                                                                Click="OnRemoveAppClick"
-                                                                Style="{StaticResource GhostButton}" />
-                                                    </StackPanel>
+                                                    <ItemsControl ItemsSource="{Binding Apps}"
+                                                                  ItemTemplate="{StaticResource AppIconTileTemplate}">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate>
+                                                                <WrapPanel Orientation="Horizontal" />
+                                                            </ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                    </ItemsControl>
+                                                    <TextBlock Text="将 .exe / .lnk / .bat / .cmd 直接拖入此端口，或从其他分区拖入图标"
+                                                               Foreground="{DynamicResource TextMutedBrush}"
+                                                               FontSize="11.5"
+                                                               HorizontalAlignment="Center"
+                                                               VerticalAlignment="Center"
+                                                               IsHitTestVisible="False"
+                                                               Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}" />
                                                 </Grid>
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
 
-                            <!-- Empty state -->
-                            <Border x:Name="EmptyStatePanel"
-                                    Background="{DynamicResource BgCardBrush}"
-                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="8"
-                                    Padding="24"
-                                    VerticalAlignment="Top">
-                                <StackPanel HorizontalAlignment="Center">
-                                    <TextBlock Text="暂无纳管应用" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                                    <TextBlock Text="把浏览器、桌面端、快捷方式或启动脚本拖到上方即可开始。"
-                                               Foreground="{DynamicResource TextMutedBrush}"
-                                               FontSize="12"
-                                               Margin="0,6,0,0"
-                                               HorizontalAlignment="Center" />
-                                </StackPanel>
-                            </Border>
-                        </Grid>
-                    </ScrollViewer>
+                <!-- Resizable Splitter -->
+                <Grid Grid.Row="2">
+                    <GridSplitter Height="10"
+                                  HorizontalAlignment="Stretch"
+                                  VerticalAlignment="Stretch"
+                                  ResizeDirection="Rows"
+                                  ResizeBehavior="PreviousAndNext"
+                                  Background="Transparent"
+                                  ShowsPreview="False"
+                                  Cursor="SizeNS" />
+                    <Border Width="44"
+                            Height="4"
+                            CornerRadius="2"
+                            Background="{DynamicResource BorderSubtleBrush}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            IsHitTestVisible="False" />
                 </Grid>
-            </Border>
+
+                <!-- Lower Split: Direct Zone -->
+                <Border Grid.Row="3"
+                        Background="{DynamicResource BgSurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="12">
+                    <Border x:Name="DirectZoneBorder"
+                            AllowDrop="True"
+                            Tag="{Binding}"
+                            BorderThickness="1.5"
+                            CornerRadius="8"
+                            Padding="10,8"
+                            DragEnter="OnZoneDragEnterOver"
+                            DragOver="OnZoneDragEnterOver"
+                            DragLeave="OnZoneDragLeave"
+                            Drop="OnZoneDrop">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource BgCardBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsDragOver}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource BgDropZoneHoverBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource AccentBlueBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="6" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <Grid Grid.Row="0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Ellipse Grid.Column="0"
+                                         Width="8"
+                                         Height="8"
+                                         Fill="{DynamicResource TextMutedBrush}"
+                                         VerticalAlignment="Center"
+                                         Margin="0,0,7,0" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="直连区 · Direct"
+                                               FontWeight="SemiBold"
+                                               FontSize="13"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock Text="清除代理环境变量并加 --no-proxy-server"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Margin="8,0,0,0"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Border Grid.Column="2"
+                                        Background="{DynamicResource BadgeNeutralBgBrush}"
+                                        CornerRadius="10"
+                                        Padding="7,1"
+                                        Margin="0,0,6,0"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding AppCount}"
+                                               FontSize="10.5"
+                                               Foreground="{DynamicResource BadgeNeutralFgBrush}" />
+                                </Border>
+                                <Button Grid.Column="3"
+                                        Content="+"
+                                        Tag="{Binding}"
+                                        Click="OnAddFilesToZoneClick"
+                                        Style="{StaticResource GhostButton}"
+                                        Padding="7,1"
+                                        FontSize="12"
+                                        ToolTip="浏览添加应用到直连区" />
+                            </Grid>
+
+                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                                <Grid MinHeight="88">
+                                    <ItemsControl ItemsSource="{Binding Apps}"
+                                                  ItemTemplate="{StaticResource AppIconTileTemplate}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel Orientation="Horizontal" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                    </ItemsControl>
+                                    <TextBlock Text="将需要直连启动的应用直接拖入此处，或将上方端口区的图标拖入直连"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               FontSize="11.5"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"
+                                               IsHitTestVisible="False"
+                                               Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}" />
+                                </Grid>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                </Border>
+            </Grid>
         </Grid>
 
         <!-- Bottom Log Panel -->

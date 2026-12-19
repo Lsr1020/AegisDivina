@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 
 namespace AegisDivina.App.Helpers;
@@ -8,9 +10,17 @@ namespace AegisDivina.App.Helpers;
 /// </summary>
 internal static class ThemeManager
 {
+    private const int DwmwaUseImmersiveDarkMode = 20;
+    private const int DwmwaUseImmersiveDarkModeLegacy = 19;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
     public const string DarkTheme = "dark";
     public const string LightTheme = "light";
     public const string SoftTheme = "soft";
+
+    public static string CurrentTheme { get; private set; } = DarkTheme;
 
     private static readonly IReadOnlyDictionary<string, string> DarkPalette = new Dictionary<string, string>
     {
@@ -203,6 +213,37 @@ internal static class ThemeManager
             resources[key] = brush;
         }
 
+        CurrentTheme = normalized;
+
+        if (Application.Current is not null)
+        {
+            foreach (var window in Application.Current.Windows.OfType<Window>())
+            {
+                ApplyWindowTitleBar(window, normalized);
+            }
+        }
+
         return normalized;
+    }
+
+    public static void ApplyWindowTitleBar(Window window, string? themeName = null)
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero)
+                return;
+
+            var useDark = NormalizeTheme(themeName ?? CurrentTheme) == DarkTheme ? 1 : 0;
+            var hr = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref useDark, sizeof(int));
+            if (hr != 0)
+            {
+                _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkModeLegacy, ref useDark, sizeof(int));
+            }
+        }
+        catch
+        {
+            // Older Windows builds or off-screen smoke checks may not support immersive dark mode.
+        }
     }
 }

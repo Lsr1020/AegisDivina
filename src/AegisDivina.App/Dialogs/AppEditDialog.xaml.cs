@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using AegisDivina.Core.Models;
 using AegisDivina.Core.Paths;
 using AegisDivina.Core.Process;
@@ -12,6 +13,7 @@ public partial class AppEditDialog : Window
 {
     private readonly AppEntry _source;
     private readonly IReadOnlyCollection<string>? _extraProtectedExecutables;
+    private readonly string? _runningSummary;
     private string? _shortcutPath;
 
     public AppEntry? ResultEntry { get; private set; }
@@ -20,11 +22,13 @@ public partial class AppEditDialog : Window
         AppEntry entry,
         IReadOnlyList<RouteNode> routes,
         IReadOnlyCollection<string>? extraProtectedExecutables = null,
-        string? suggestedPath = null)
+        string? suggestedPath = null,
+        string? runningSummary = null)
     {
         InitializeComponent();
         _source = entry ?? throw new ArgumentNullException(nameof(entry));
         _extraProtectedExecutables = extraProtectedExecutables;
+        _runningSummary = runningSummary;
         _shortcutPath = entry.ShortcutPath;
 
         RouteCombo.ItemsSource = routes;
@@ -41,13 +45,99 @@ public partial class AppEditDialog : Window
         ResolvedPathBox.Text = string.IsNullOrWhiteSpace(suggestedPath) ? entry.ResolvedPath : suggestedPath;
         TargetExeBox.Text = entry.TargetExecutablePath ?? string.Empty;
         ChromiumCheckBox.IsChecked = entry.IsChromiumLike;
-        BaseArgsBox.Text = entry.BaseArguments;
-        ExtraArgsBox.Text = entry.ExtraArguments;
+
+        if (!string.IsNullOrWhiteSpace(_shortcutPath))
+        {
+            BaseArgsBox.Text = entry.BaseArguments;
+            ExtraArgsBox.Text = entry.ExtraArguments;
+        }
+        else
+        {
+            BaseArgsBox.Text = string.Empty;
+            ExtraArgsBox.Text = CombineAndDeduplicateArgs(entry.BaseArguments, entry.ExtraArguments);
+        }
+
         CompanionPathBox.Text = entry.CompanionScriptPath ?? string.Empty;
         CompanionDelayBox.Text = entry.CompanionDelayMs.ToString();
         WorkingDirBox.Text = !string.IsNullOrWhiteSpace(suggestedPath)
             ? (Path.GetDirectoryName(suggestedPath) ?? entry.WorkingDirectory)
             : entry.WorkingDirectory;
+
+        UpdateDynamicSections();
+    }
+
+    private static string CombineAndDeduplicateArgs(string? first, string? second)
+    {
+        var a = first?.Trim() ?? string.Empty;
+        var b = second?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(a)) return b;
+        if (string.IsNullOrEmpty(b)) return a;
+        if (a.Equals(b, StringComparison.OrdinalIgnoreCase)) return a;
+
+        var existingTokens = ArgumentCleaner.Tokenize(a).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var bTokens = ArgumentCleaner.Tokenize(b);
+        if (bTokens.Count > 0 && bTokens.All(t => existingTokens.Contains(t)))
+            return a;
+
+        var bStrip = ArgumentCleaner.TryStripProxyArgs(b);
+        var aStrip = ArgumentCleaner.TryStripProxyArgs(a);
+        if (aStrip.Success && bStrip.Success)
+        {
+            var merged = new List<string>(aStrip.Tokens);
+            foreach (var tok in bStrip.Tokens)
+            {
+                if (!merged.Any(m => m.Equals(tok, StringComparison.OrdinalIgnoreCase)))
+                    merged.Add(tok);
+            }
+            return string.Join(' ', merged.Select(t => t.Contains(' ') || t.Contains('\t') ? $"\"{t}\"" : t));
+        }
+
+        return $"{a} {b}";
+    }
+
+    private void OnResolvedPathTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (IsLoaded)
+            UpdateDynamicSections();
+    }
+
+    private void OnTargetExeTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (IsLoaded)
+            UpdateDynamicSections();
+    }
+
+    private void UpdateDynamicSections()
+    {
+        var resolved = ResolvedPathBox.Text.Trim().Trim('"');
+        var ext = Path.GetExtension(resolved).ToLowerInvariant();
+        var isScript = ext is ".bat" or ".cmd";
+        var hasShortcut = !string.IsNullOrWhiteSpace(_shortcutPath);
+        var showTargetExe = isScript || !string.IsNullOrWhiteSpace(TargetExeBox.Text);
+
+        TargetExeSection.Visibility = showTargetExe ? Visibility.Visible : Visibility.Collapsed;
+        ChromiumCheckBox.Visibility = isScript ? Visibility.Collapsed : Visibility.Visible;
+        CdpPresetButton.Visibility = isScript ? Visibility.Collapsed : Visibility.Visible;
+
+        if (hasShortcut)
+        {
+            BaseArgsSection.Visibility = Visibility.Visible;
+            ArgsLabel.Text = "附加启动参数（例如：--remote-debugging-port=58321）";
+        }
+        else
+        {
+            BaseArgsSection.Visibility = Visibility.Collapsed;
+            ArgsLabel.Text = "启动参数（如 --user-data-dir=... 或 --remote-debugging-port=58321）";
+        }
+
+        var kindLabel = isScript ? "BAT / CMD 脚本" : (hasShortcut ? "LNK 快捷方式" : "EXE 可执行程序");
+        var summaryParts = new List<string> { $"类型：{kindLabel}" };
+        if (!string.IsNullOrWhiteSpace(_runningSummary))
+            summaryParts.Add($"状态：{_runningSummary}");
+        if (hasShortcut && !_shortcutPath!.Equals(resolved, StringComparison.OrdinalIgnoreCase))
+            summaryParts.Add($"快捷方式源：{_shortcutPath}");
+
+        SummaryText.Text = string.Join("  ·  ", summaryParts);
     }
 
     private void OnApplyCdpPresetClick(object sender, RoutedEventArgs e)
@@ -83,15 +173,27 @@ public partial class AppEditDialog : Window
             return;
         }
 
-        ResolvedPathBox.Text = imported.Entry.ResolvedPath;
         _shortcutPath = imported.Entry.ShortcutPath;
+        ResolvedPathBox.Text = imported.Entry.ResolvedPath;
         if (string.IsNullOrWhiteSpace(NameBox.Text))
             NameBox.Text = imported.Entry.Name;
         TargetExeBox.Text = imported.Entry.TargetExecutablePath ?? string.Empty;
-        BaseArgsBox.Text = imported.Entry.BaseArguments;
+
+        if (!string.IsNullOrWhiteSpace(_shortcutPath))
+        {
+            BaseArgsBox.Text = imported.Entry.BaseArguments;
+            ExtraArgsBox.Text = string.Empty;
+        }
+        else
+        {
+            BaseArgsBox.Text = string.Empty;
+            ExtraArgsBox.Text = imported.Entry.BaseArguments;
+        }
+
         WorkingDirBox.Text = imported.Entry.WorkingDirectory;
         ChromiumCheckBox.IsChecked = imported.Entry.IsChromiumLike;
         ErrorText.Visibility = Visibility.Collapsed;
+        UpdateDynamicSections();
     }
 
     private void OnDetectTargetExeClick(object sender, RoutedEventArgs e)
@@ -189,25 +291,49 @@ public partial class AppEditDialog : Window
             }
         }
 
-        var baseStrip = ArgumentCleaner.TryStripProxyArgs(BaseArgsBox.Text);
-        if (!baseStrip.Success)
-        {
-            ShowError($"继承参数格式有误：{baseStrip.Error}");
-            return;
-        }
+        var hasShortcut = !string.IsNullOrWhiteSpace(_shortcutPath);
+        string savedBaseArgs;
+        string savedExtraArgs;
+        IReadOnlyList<string> combinedTokens;
 
-        var extraStrip = ArgumentCleaner.TryStripProxyArgs(ExtraArgsBox.Text);
-        if (!extraStrip.Success)
+        if (hasShortcut)
         {
-            ShowError($"附加参数格式有误：{extraStrip.Error}");
-            return;
+            var baseStrip = ArgumentCleaner.TryStripProxyArgs(BaseArgsBox.Text);
+            if (!baseStrip.Success)
+            {
+                ShowError($"快捷方式继承参数格式有误：{baseStrip.Error}");
+                return;
+            }
+
+            var extraStrip = ArgumentCleaner.TryStripProxyArgs(ExtraArgsBox.Text);
+            if (!extraStrip.Success)
+            {
+                ShowError($"附加参数格式有误：{extraStrip.Error}");
+                return;
+            }
+
+            savedBaseArgs = baseStrip.JoinedArgs;
+            savedExtraArgs = extraStrip.JoinedArgs;
+            combinedTokens = baseStrip.Tokens.Concat(extraStrip.Tokens).ToList();
+        }
+        else
+        {
+            var singleStrip = ArgumentCleaner.TryStripProxyArgs(ExtraArgsBox.Text);
+            if (!singleStrip.Success)
+            {
+                ShowError($"启动参数格式有误：{singleStrip.Error}");
+                return;
+            }
+
+            savedBaseArgs = singleStrip.JoinedArgs;
+            savedExtraArgs = string.Empty;
+            combinedTokens = singleStrip.Tokens;
         }
 
         var ext = Path.GetExtension(resolved).ToLowerInvariant();
         if (ext is ".bat" or ".cmd")
         {
-            var scriptTokens = baseStrip.Tokens.Concat(extraStrip.Tokens).ToList();
-            var scriptValidation = ArgumentCleaner.ValidateScriptArguments(scriptTokens);
+            var scriptValidation = ArgumentCleaner.ValidateScriptArguments(combinedTokens);
             if (!scriptValidation.Valid)
             {
                 ShowError(scriptValidation.Reason);
@@ -261,8 +387,8 @@ public partial class AppEditDialog : Window
             ShortcutPath = finalShortcutPath,
             ResolvedPath = resolved,
             TargetExecutablePath = string.IsNullOrEmpty(targetExe) ? null : targetExe,
-            BaseArguments = baseStrip.JoinedArgs,
-            ExtraArguments = extraStrip.JoinedArgs,
+            BaseArguments = savedBaseArgs,
+            ExtraArguments = savedExtraArgs,
             WorkingDirectory = WorkingDirBox.Text.Trim(),
             DefaultRouteId = (RouteCombo.SelectedValue as string) ?? _source.DefaultRouteId,
             CompanionScriptPath = string.IsNullOrEmpty(companion) ? null : companion,
