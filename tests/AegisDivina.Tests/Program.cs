@@ -31,6 +31,7 @@ internal static class Program
         Run("11. ProcessTracker_PersistsAcrossRestartAndPrunesStalePids", TestProcessTrackerPersistenceAndScriptTarget);
         Run("12. WindowsProcessRuntime_HandlesZeroMatchesAndSelfQuery", TestWindowsProcessRuntime);
         Run("13. SingleInstanceChannel_BlocksDuplicateAndSignalsPrimary", TestSingleInstanceChannel);
+        await RunAsync("14. ProcessCleaner_KillsRunningAppWithOwnedRuntimesAndSquirrelStub", TestProcessCleanerRunningAppAndSquirrelStubAsync);
 
         Console.WriteLine($"=== 总结: 通过 {_passed} / 失败 {_failed} ===");
         return _failed == 0 ? 0 : 1;
@@ -738,6 +739,85 @@ internal static class Program
         AssertTrue(!secondary.TryAcquirePrimary(), "Secondary instance must be blocked by primary mutex");
         AssertTrue(secondary.SignalExistingPrimary(), "Secondary instance must signal existing primary wake event");
         AssertTrue(activated.Wait(TimeSpan.FromSeconds(2)), "Primary listener must receive wake signal within 2s");
+    }
+
+    private static async Task TestProcessCleanerRunningAppAndSquirrelStubAsync()
+    {
+        var t0 = DateTime.UtcNow.AddMinutes(-5);
+        var runtime = new FakeProcessRuntime(selfPid: 9999);
+        var cleaner = new ProcessCleaner(
+            runtime,
+            new ProcessTracker(),
+            userLocalAppData: @"C:\Users\TestUser\AppData\Local",
+            userProfile: @"C:\Users\TestUser");
+
+        // 1. Squirrel stub launcher ↔ versioned app-x.y.z exe + owned conhost.exe + unrelated conhost.exe
+        runtime.Add(601, 1, "Gemini.exe", @"C:\Users\TestUser\AppData\Local\Google\Gemini\app-1.2.3\Gemini.exe", "", t0);
+        runtime.Add(602, 601, "GeminiConnector.exe", @"C:\Users\TestUser\AppData\Local\Google\Gemini\app-1.2.3\GeminiConnector.exe", "", t0);
+        runtime.Add(603, 602, "conhost.exe", @"C:\Windows\System32\conhost.exe", "", t0);
+        runtime.Add(699, 500, "conhost.exe", @"C:\Windows\System32\conhost.exe", "", t0);
+
+        var geminiEntry = new AppEntry
+        {
+            Id = "app-gemini-stub",
+            Name = "Gemini",
+            Kind = AppEntryKind.Shortcut,
+            ResolvedPath = @"C:\Users\TestUser\AppData\Local\Google\Gemini\Gemini.exe"
+        };
+
+        var geminiPreview = cleaner.PreviewKillForApp(geminiEntry);
+        AssertEqual(ProcessQueryStatus.Complete, geminiPreview.QueryStatus, "Gemini preview failed");
+        AssertEqual(0, geminiPreview.Skipped.Count, "Owned conhost descendant must not cause Skipped entries");
+        AssertTrue(geminiPreview.Targets.Select(t => t.Pid).SequenceEqual(new[] { 603, 602, 601 }),
+            $"Expected Gemini targets [603,602,601], got [{string.Join(",", geminiPreview.Targets.Select(t => t.Pid))}]");
+
+        var geminiReport = await cleaner.ExecuteKillAsync(geminiPreview, gracefulWaitMs: 0);
+        AssertEqual(0, geminiReport.FailedCount, "Gemini kill failed count must be 0");
+        AssertEqual(0, geminiReport.SkippedCount, "Gemini kill skipped count must be 0");
+        AssertTrue(!runtime.IsAlive(601) && !runtime.IsAlive(602) && !runtime.IsAlive(603), "Gemini tree [603,602,601] must be killed");
+        AssertTrue(runtime.IsAlive(699), "Unrelated conhost.exe 699 MUST stay alive");
+
+        // 2. Running Electron app with owned node.exe + conhost.exe + harmless post-preview helper
+        runtime.Add(701, 1, "ChatGPT.exe", @"C:\Program Files\WindowsApps\OpenAI.Codex_26.1212.5370.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", "", t0);
+        runtime.Add(702, 701, "node.exe", @"C:\Users\TestUser\.cache\codex\node.exe", "", t0);
+        runtime.Add(703, 701, "conhost.exe", @"C:\Windows\System32\conhost.exe", "", t0);
+
+        var chatGptEntry = new AppEntry
+        {
+            Id = "app-chatgpt-owned",
+            Name = "Codex",
+            Kind = AppEntryKind.Executable,
+            ResolvedPath = @"C:\Program Files\WindowsApps\OpenAI.Codex_26.1212.5370.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe"
+        };
+
+        var chatPreview = cleaner.PreviewKillForApp(chatGptEntry);
+        AssertEqual(0, chatPreview.Skipped.Count, "Owned node/conhost must not poison ChatGPT.exe");
+        runtime.Add(704, 701, "crashpad_handler.exe", @"C:\Program Files\WindowsApps\OpenAI.Codex_26.1212.5370.0_x64__2p2nqsd0c76g0\app\crashpad_handler.exe", "", DateTime.UtcNow);
+        var chatReport = await cleaner.ExecuteKillAsync(chatPreview, gracefulWaitMs: 0);
+        AssertEqual(0, chatReport.FailedCount, "ChatGPT kill failed count must be 0");
+        AssertTrue(!runtime.IsAlive(701) && !runtime.IsAlive(702) && !runtime.IsAlive(703),
+            "ChatGPT.exe and owned node/conhost must be killed even when a harmless helper spawned after preview");
+
+        // 3. Post-preview protected descendant (Claude.exe) MUST still block killing parent
+        runtime.Add(801, 1, "SampleApp.exe", @"C:\Apps\Sample\SampleApp.exe", "", t0);
+        var sampleEntry = new AppEntry
+        {
+            Id = "app-sample-guard",
+            Name = "SampleApp",
+            Kind = AppEntryKind.Executable,
+            ResolvedPath = @"C:\Apps\Sample\SampleApp.exe"
+        };
+        var samplePreview = cleaner.PreviewKillForApp(sampleEntry);
+        runtime.Add(802, 801, "Claude.exe", @"C:\Program Files\WindowsApps\Claude_1.0_x64__abc\app\Claude.exe", "", DateTime.UtcNow);
+        var sampleReport = await cleaner.ExecuteKillAsync(samplePreview, gracefulWaitMs: 0);
+        AssertTrue(sampleReport.SkippedCount >= 1, "Newly spawned protected Claude.exe must block parent termination");
+        AssertTrue(runtime.IsAlive(801) && runtime.IsAlive(802), "Both parent 801 and protected 802 MUST stay alive");
+
+        // 4. Numeric versioned subdirectory matching
+        AssertTrue(ProcessCleaner.MatchesAppExecutable(@"D:\Apps\Video\Video.exe", @"D:\Apps\Video\11.195.4346.0\Video.exe"),
+            "Numeric versioned subdir exe must match stub exe");
+        AssertTrue(!ProcessCleaner.MatchesAppExecutable(@"D:\Apps\Video\Video.exe", @"D:\Apps\Video\11.195.4346.0\Other.exe"),
+            "Mismatched exe filename in versioned subdir must not match");
     }
 
     private sealed class FakeProcessStarter : IProcessStarter

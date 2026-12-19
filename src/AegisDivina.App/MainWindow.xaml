@@ -48,8 +48,10 @@
                 </Border.Style>
                 <Border.ContextMenu>
                     <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                        <MenuItem Header="▶ 打开" Click="OnContextLaunchAppClick" />
+                        <Separator Style="{StaticResource ThemedMenuSeparator}" />
                         <MenuItem Header="⚙ 编辑" Click="OnContextEditAppClick" />
-                        <MenuItem Header="☠ Kill 残留" Click="OnContextKillAppClick" />
+                        <MenuItem Header="☠ Kill 进程" Click="OnContextKillAppClick" />
                         <Separator Style="{StaticResource ThemedMenuSeparator}" />
                         <MenuItem Header="✕ 移除" Click="OnContextRemoveAppClick" />
                     </ContextMenu>

@@ -960,6 +960,12 @@ public partial class MainWindow : Window
         AppendLog($"[路径同步] {vm.Name}: {resolution.Note}");
     }
 
+    private async void OnContextLaunchAppClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as MenuItem)?.DataContext is AppItemViewModel vm)
+            await LaunchAppByViewModelAsync(vm);
+    }
+
     private async void OnContextKillAppClick(object sender, RoutedEventArgs e)
     {
         if ((sender as MenuItem)?.DataContext is AppItemViewModel vm)

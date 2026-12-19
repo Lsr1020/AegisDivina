@@ -29,7 +29,7 @@ Windows 多 VPN 端口与直连应用启动器（`.NET 8 WPF` · `Windows x64` �
 
 2. **分区图标启动台、跨区拖拽与升级路径自愈**
    - 右侧切分为可拖放调整比例的 **多端口代理区**（按端口独立分区）与 **直连区 (`Direct`)**，无需固定投放框，直接将 `.exe`、`.lnk`、`.bat`、`.cmd` 拖入目标分区即可生效；支持同区拖动排序与跨区拖动切换代理端口或直连。
-   - **极简图标交互**：主界面仅显示应用图标、名称与右上角运行状态绿点；**双击图标直接启动**，**右键图标弹出 `编辑` / `Kill 残留` / `移除` 菜单**，完整路径、类型与参数统一收进编辑弹窗并自动去重。
+   - **极简图标交互**：主界面仅显示应用图标、名称与右上角运行状态绿点；**双击图标直接启动**，**右键图标弹出 `打开` / `编辑` / `Kill 进程` / `移除` 菜单**，完整路径、类型与参数统一收进编辑弹窗并自动去重。
    - 优先解析 `.lnk` 更新同步最新目标路径与 `--user-data-dir` 等自定义用户参数，并结构化剥离冲突的旧代理参数（代理开关缺少取值时报错中止，绝不吞掉后续参数）。
    - 支持基于发布者校验的微软商店 `WindowsApps`（MSIX）与 Squirrel `app-x.y.z` 语义版本目录升级自愈；遇到不确定同名候选时拒绝猜测，要求人工确认。
 
@@ -152,7 +152,7 @@ Aegis Divina/
 │   ├── AegisDivina.Core/           # 零 NuGet 核心库（配置、路径自愈、端口探测、环境变量、安全清理）
 │   └── AegisDivina.App/            # .NET 8 WPF + 系统托盘桌面端（含多分辨率 Assets/AegisDivina.ico）
 └── tests/
-    └── AegisDivina.Tests/          # 零第三方依赖离线单元测试套件（13 项核心用例）
+    └── AegisDivina.Tests/          # 零第三方依赖离线单元测试套件（14 项核心用例）
 ```
 
 ---
@@ -173,7 +173,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\publish-singlefi
 
 该脚本会顺序执行以下步骤，任一环节失败即中止：
 1. `dotnet build AegisDivina.sln -c Release`（验证 0 警告 0 错误）
-2. 运行离线核心单元测试 `tests\AegisDivina.Tests\bin\Release\net8.0-windows\AegisDivina.Tests.exe`（13 项测试）
+2. 运行离线核心单元测试 `tests\AegisDivina.Tests\bin\Release\net8.0-windows\AegisDivina.Tests.exe`（14 项测试）
 3. 发布自包含压缩单文件至 `artifacts\dist\AegisDivina.exe`，并生成校验文件 `artifacts\dist\AegisDivina.exe.sha256`
 4. 执行实机无头渲染冒烟（`AegisDivina.exe --smoke-check`），依次验证嵌入式 `.ico` 图标资源加载、暗夜/明亮/护眼三套主题画刷与全部主窗体/弹窗模板渲染
 
@@ -184,14 +184,25 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\publish-singlefi
 **1. 代理端口检测失败时，为什么程序不自动帮我切到直连？**
 出于防泄漏与确定性原则：如果用户明确为一个应用指定了某个 VPN 端口，端口未就绪时悄悄回退直连会导致静默直连泄漏，因此设计上强制报错中止并保留原线路标记，提示先检查代理客户端状态。
 
-**2. 点击「⚡ 直连」后，为什么部分请求还是走了代理？**
+**2. 放到「直连区」启动后，为什么部分请求还是走了代理？**
 Aegis Divina 的直连仅清空子进程代理环境变量并附加 `--no-proxy-server`。如果本机启用了全局 Proxifier 强制分流规则、系统全局 TUN 或第三方驱动代理，底层网络栈仍会按外部规则接管连接，请检查外部分流软件的排除规则。
 
 **3. 关掉 Aegis Divina 后再重新打开，之前启动的程序还能显示运行中并清理吗？**
 可以。`ProcessTracker` 会将托管启动的进程及其精确启动时间保存到本机 `runtime-state.json`，重启 Aegis Divina 后会结合映像路径与 `StartTimeUtc` 重新比对系统当前进程（可识别普通 `.exe`、关联主程序的 `.bat` 以及带独立 `--user-data-dir` 的 Chromium 实例）。
 
 **4. 拖入的 `.bat` 脚本内容比较特殊，没有自动识别出真实 `.exe` 怎么办？**
-点击该应用卡片上的 **`⚙ 编辑`**，在「关联真实主程序（.exe）」输入框右侧点击 **`浏览...`** 手动选中实际拉起的 `.exe` 即可，保存后运行状态徽章和 `Kill 残留` 会立即改用该真实 `.exe`。
+右键该应用图标 → **`⚙ 编辑`**，在「关联真实主程序（.exe）」输入框右侧点击 **`浏览...`** 手动选中实际拉起的 `.exe` 即可，保存后运行状态绿点和 `Kill 残留` 会立即改用该真实 `.exe`。
+
+**5. 拖进代理端口区后，网页壳能联网，但原生登录 / Token 刷新仍直连超时怎么办？**
+部分应用的原生子模块（例如内置 C++ / `libcurl` 的组件）会在代码里显式设置 `CURLOPT_NOPROXY = "*"`，优先级高于 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 环境变量，导致 Aegis Divina 注入的代理环境变量被忽略。
+以 **Google Gemini App** 某次灰度推送为例（关闭了 `EnableProxyResolver` 导致 `gemini_native.node` 不读代理且硬设 `CURLOPT_NOPROXY = "*"`），需在终端手动开启注册表开关（并确保 Windows 系统代理已指向你的本地代理端口），然后回到 Aegis Divina 右键 **`Kill 残留`** 再重新启动：
+
+```powershell
+New-Item -Path 'HKCU:\Software\Google\GeminiApp' -Force | Out-Null
+New-ItemProperty -Path 'HKCU:\Software\Google\GeminiApp' -Name 'EnableProxyResolver' -Value 1 -PropertyType DWord -Force
+```
+
+> Aegis Divina 默认不自动修改 Windows 注册表或系统网络配置；此类针对特定应用的原生模块规避需按需手动执行（开启后该原生模块通常跟随 Windows 系统代理配置）。
 
 ---
 

@@ -309,6 +309,10 @@ public sealed class ProcessCleaner
         @"^(?<parent>.+)\\app-[^\\]+\\(?<rel>.+)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex NumericVersionSubdirPattern = new(
+        @"^(?<parent>.+)\\(?<ver>\d+(?:\.\d+){1,3})\\(?<rel>.+)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private readonly IProcessRuntime _runtime;
     private readonly ProcessTracker _tracker;
     private readonly IReadOnlyCollection<string>? _extraProtectedExecutables;
@@ -408,7 +412,7 @@ public sealed class ProcessCleaner
 
     public async Task<KillReport> ExecuteKillAsync(
         KillPreview preview,
-        int gracefulWaitMs = 1500,
+        int gracefulWaitMs = 800,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(preview);
@@ -443,8 +447,7 @@ public sealed class ProcessCleaner
                 new[] { initialFresh.Error ?? "执行前重新枚举进程失败，已安全中止清理。" });
         }
 
-        var previewPidSet = preview.Targets.Select(t => t.Pid).ToHashSet();
-        var (verifiedTargets, skippedCount) = FilterVerifiedTargets(preview.Targets, initialFresh.Processes, previewPidSet, messages);
+        var (verifiedTargets, skippedCount) = FilterVerifiedTargets(preview.Targets, initialFresh.Processes, messages);
 
         if (verifiedTargets.Count == 0)
         {
@@ -483,7 +486,7 @@ public sealed class ProcessCleaner
             }
             else
             {
-                var (reverifiedSurvivors, postSkipped) = FilterVerifiedTargets(remaining, postGracefulList.Processes, previewPidSet, messages);
+                var (reverifiedSurvivors, postSkipped) = FilterVerifiedTargets(remaining, postGracefulList.Processes, messages);
                 skippedCount += postSkipped;
 
                 // Terminate strictly leaf-to-root (already sorted descending by TreeDepth), single process only.
@@ -550,6 +553,41 @@ public sealed class ProcessCleaner
         if (leftSq.Success && rightSq.Success &&
             leftSq.Groups["parent"].Value.Equals(rightSq.Groups["parent"].Value, StringComparison.OrdinalIgnoreCase) &&
             leftSq.Groups["rel"].Value.Equals(rightSq.Groups["rel"].Value, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Squirrel stub launcher (e.g. ...\Google\Gemini\Gemini.exe) ↔ versioned child (...\app-1.x.y\Gemini.exe)
+        if (rightSq.Success &&
+            left.Equals($@"{rightSq.Groups["parent"].Value}\{rightSq.Groups["rel"].Value}", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (leftSq.Success &&
+            right.Equals($@"{leftSq.Groups["parent"].Value}\{leftSq.Groups["rel"].Value}", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Numeric versioned subdirectory (e.g. ...\App\App.exe ↔ ...\App\11.195.4346.0\App.exe)
+        var leftNum = NumericVersionSubdirPattern.Match(left);
+        var rightNum = NumericVersionSubdirPattern.Match(right);
+        if (leftNum.Success && rightNum.Success &&
+            leftNum.Groups["parent"].Value.Equals(rightNum.Groups["parent"].Value, StringComparison.OrdinalIgnoreCase) &&
+            leftNum.Groups["rel"].Value.Equals(rightNum.Groups["rel"].Value, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (rightNum.Success &&
+            left.Equals($@"{rightNum.Groups["parent"].Value}\{rightNum.Groups["rel"].Value}", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (leftNum.Success &&
+            right.Equals($@"{leftNum.Groups["parent"].Value}\{leftNum.Groups["rel"].Value}", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
@@ -639,12 +677,13 @@ public sealed class ProcessCleaner
         var depthMap = CollectTreeWithDepth(rootMatches, childrenMap);
         var unsafeReasons = new Dictionary<int, string>();
 
-        foreach (var pid in depthMap.Keys)
+        foreach (var (pid, depth) in depthMap)
         {
             if (!byPid.TryGetValue(pid, out var snap))
                 continue;
 
             var isTracked = trackedTree.Contains(pid);
+            var isOwnedDescendant = isTracked || depth > 0;
             if (snap.StartTimeUtc is null)
             {
                 unsafeReasons[pid] = "进程启动时间不可读，无法防范 PID 复用";
@@ -656,7 +695,7 @@ public sealed class ProcessCleaner
                     snap.Name,
                     snap.ExecutablePath,
                     _runtime.CurrentProcessId,
-                    isTracked,
+                    isOwnedDescendant,
                     _extraProtectedExecutables))
             {
                 unsafeReasons[pid] = "命中安全保护名单，拒绝终止";
@@ -720,7 +759,6 @@ public sealed class ProcessCleaner
     private (List<KillTarget> Verified, int SkippedCount) FilterVerifiedTargets(
         IReadOnlyList<KillTarget> candidates,
         IReadOnlyList<ProcessSnapshot> freshSnapshots,
-        HashSet<int> previewPidSet,
         List<string> messages)
     {
         var freshByPid = freshSnapshots.ToDictionary(s => s.Pid);
@@ -743,12 +781,13 @@ public sealed class ProcessCleaner
                 continue;
             }
 
+            var isOwnedDescendant = target.IsTrackedChild || target.TreeDepth > 0;
             if (!ProtectedTargetGuard.IsProcessAllowedToKill(
                     snap.Pid,
                     snap.Name,
                     snap.ExecutablePath,
                     _runtime.CurrentProcessId,
-                    target.IsTrackedChild,
+                    isOwnedDescendant,
                     _extraProtectedExecutables))
             {
                 skippedCount++;
@@ -756,10 +795,10 @@ public sealed class ProcessCleaner
                 continue;
             }
 
-            if (HasUnsafeDescendant(snap.Pid, freshChildren, target.IsTrackedChild, previewPidSet, out var unsafeDescPid))
+            if (HasUnsafeDescendant(snap.Pid, freshChildren, out var unsafeDescPid))
             {
                 skippedCount++;
-                messages.Add($"已安全跳过 {snap.Name} (PID {snap.Pid})：检测到受保护、未确认或新派生子进程 (PID {unsafeDescPid})");
+                messages.Add($"已安全跳过 {snap.Name} (PID {snap.Pid})：检测到受保护或不可核验子进程 (PID {unsafeDescPid})");
                 continue;
             }
 
@@ -772,8 +811,6 @@ public sealed class ProcessCleaner
     private bool HasUnsafeDescendant(
         int rootPid,
         Dictionary<int, List<ProcessSnapshot>> childrenMap,
-        bool parentIsTracked,
-        HashSet<int> previewPidSet,
         out int unsafePid)
     {
         unsafePid = 0;
@@ -793,13 +830,12 @@ public sealed class ProcessCleaner
                     continue;
 
                 if (child.StartTimeUtc is null ||
-                    !previewPidSet.Contains(child.Pid) ||
                     !ProtectedTargetGuard.IsProcessAllowedToKill(
                         child.Pid,
                         child.Name,
                         child.ExecutablePath,
                         _runtime.CurrentProcessId,
-                        parentIsTracked,
+                        isTrackedChild: true,
                         _extraProtectedExecutables))
                 {
                     unsafePid = child.Pid;
