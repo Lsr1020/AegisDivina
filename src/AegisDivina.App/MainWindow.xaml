@@ -51,6 +51,9 @@
                         <MenuItem Header="▶ 打开" Click="OnContextLaunchAppClick" />
                         <Separator Style="{StaticResource ThemedMenuSeparator}" />
                         <MenuItem Header="⚙ 编辑" Click="OnContextEditAppClick" />
+                        <MenuItem Header="🗂 一键隔离配置目录"
+                                  Click="OnContextIsolateProfileClick"
+                                  Visibility="{Binding IsChromiumLike, Converter={StaticResource BoolToVis}}" />
                         <MenuItem Header="☠ Kill 进程" Click="OnContextKillAppClick" />
                         <Separator Style="{StaticResource ThemedMenuSeparator}" />
                         <MenuItem Header="✕ 移除" Click="OnContextRemoveAppClick" />

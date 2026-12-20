@@ -350,7 +350,12 @@ public sealed class AppLaunchService
                 var exeArgs = new List<string>();
                 if (effectiveIsChromium)
                     exeArgs.Add(ArgumentCleaner.BuildChromiumProxyArgs(frozenRoute));
-                exeArgs.AddRange(baseStrip.Tokens);
+
+                var baseTokens = ArgumentCleaner.TryExtractUserDataDir(extraStrip.JoinedArgs) is not null
+                    ? ArgumentCleaner.RemoveUserDataDirTokens(baseStrip.Tokens)
+                    : baseStrip.Tokens;
+
+                exeArgs.AddRange(baseTokens);
                 exeArgs.AddRange(extraStrip.Tokens);
 
                 var workDir = !pathResult.WasUpgraded &&

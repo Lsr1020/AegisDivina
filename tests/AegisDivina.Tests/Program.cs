@@ -32,6 +32,8 @@ internal static class Program
         Run("12. WindowsProcessRuntime_HandlesZeroMatchesAndSelfQuery", TestWindowsProcessRuntime);
         Run("13. SingleInstanceChannel_BlocksDuplicateAndSignalsPrimary", TestSingleInstanceChannel);
         await RunAsync("14. ProcessCleaner_KillsRunningAppWithOwnedRuntimesAndSquirrelStub", TestProcessCleanerRunningAppAndSquirrelStubAsync);
+        await RunAsync("15. ArgumentCleaner_UserDataDirLastWinsAndProfileIsolation", TestProfileIsolationAsync);
+        Run("16. AppPathResolver_DetectsChromiumInSquirrelAndVersionedStubs", TestDetectChromiumInStubs);
 
         Console.WriteLine($"=== 总结: 通过 {_passed} / 失败 {_failed} ===");
         return _failed == 0 ? 0 : 1;
@@ -818,6 +820,132 @@ internal static class Program
             "Numeric versioned subdir exe must match stub exe");
         AssertTrue(!ProcessCleaner.MatchesAppExecutable(@"D:\Apps\Video\Video.exe", @"D:\Apps\Video\11.195.4346.0\Other.exe"),
             "Mismatched exe filename in versioned subdir must not match");
+    }
+
+    private static async Task TestProfileIsolationAsync()
+    {
+        // 1. Last-wins --user-data-dir extraction
+        var dualDirArgs = "--user-data-dir=\"C:\\Profiles\\First\" --flag --user-data-dir C:\\Profiles\\Second";
+        AssertEqual(@"C:\Profiles\Second", ArgumentCleaner.TryExtractUserDataDir(dualDirArgs),
+            "TryExtractUserDataDir must return the last --user-data-dir (Chromium last-wins semantics)");
+
+        // 2. ReplaceOrAppendUserDataDir replaces both '=' and space-separated forms while keeping custom flags
+        var replaced = ArgumentCleaner.ReplaceOrAppendUserDataDir(
+            "--user-data-dir=\"C:\\Old\\Profile\" --user-data-dir C:\\Older\\Profile --remote-debugging-port=58321 --no-first-run",
+            @"C:\New\Edge-7898",
+            includeBrowserHygieneFlags: true);
+        AssertEqual(@"C:\New\Edge-7898", ArgumentCleaner.TryExtractUserDataDir(replaced), "Replaced dir mismatch");
+        AssertTrue(replaced.Contains("--remote-debugging-port=58321", StringComparison.OrdinalIgnoreCase), "Custom debug flag must be preserved");
+        AssertTrue(replaced.Contains("--no-default-browser-check", StringComparison.OrdinalIgnoreCase) &&
+                   replaced.Contains("--disable-background-mode", StringComparison.OrdinalIgnoreCase),
+            "Browser hygiene flags should be added");
+        var noFirstRunCount = ArgumentCleaner.Tokenize(replaced).Count(t => t.Equals("--no-first-run", StringComparison.OrdinalIgnoreCase));
+        AssertEqual(1, noFirstRunCount, "--no-first-run must not be duplicated");
+        var dirSwitchCount = ArgumentCleaner.Tokenize(replaced).Count(t => t.StartsWith("--user-data-dir", StringComparison.OrdinalIgnoreCase));
+        AssertEqual(1, dirSwitchCount, "Only one --user-data-dir switch must remain after replacement");
+
+        // 3. BuildIsolatedProfilePath naming & collision handling
+        var root = Path.Combine(Path.GetTempPath(), $"aegdivina_prof_{Guid.NewGuid():N}");
+        var route7898 = new RouteNode { Id = "r-7898", Name = "Clash", Scheme = "http", Host = "127.0.0.1", Port = 7898 };
+        var routeDirect = RouteNode.CreateDirect();
+        var edgeExe = @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+
+        var p1 = ArgumentCleaner.BuildIsolatedProfilePath("Edge", edgeExe, route7898, Array.Empty<string>(), root);
+        AssertEqual(Path.Combine(root, "Edge-7898"), p1, "Expected Edge-7898 profile path");
+
+        var pDirect = ArgumentCleaner.BuildIsolatedProfilePath("Edge", edgeExe, routeDirect, new[] { p1 }, root);
+        AssertEqual(Path.Combine(root, "Edge-Direct"), pDirect, "Expected Edge-Direct profile path");
+
+        var p2 = ArgumentCleaner.BuildIsolatedProfilePath("Edge", edgeExe, route7898, new[] { p1 }, root);
+        AssertEqual(Path.Combine(root, "Edge-7898-2"), p2, "Colliding Edge-7898 should increment suffix to -2");
+
+        // 4. AppLaunchService deduplicates conflicting base --user-data-dir when ExtraArguments specifies an override
+        var tempDir = Path.Combine(Path.GetTempPath(), $"aegdivina_launch_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var fakeExe = Path.Combine(tempDir, "msedge.exe");
+            File.WriteAllText(fakeExe, "stub");
+
+            var starter = new FakeProcessStarter();
+            var runtime = new FakeProcessRuntime(selfPid: 9999);
+            var service = new AppLaunchService(new AppPathResolver(), runtime, new ProcessTracker(), starter);
+
+            var entry = new AppEntry
+            {
+                Id = "edge-override",
+                Name = "Edge Override",
+                Kind = AppEntryKind.Executable,
+                ResolvedPath = fakeExe,
+                BaseArguments = "--user-data-dir=\"C:\\Profiles\\Old\" --no-first-run",
+                ExtraArguments = "--user-data-dir=\"C:\\Profiles\\New\"",
+                DefaultRouteId = RouteNode.DirectRouteId,
+                IsChromiumLike = true
+            };
+
+            var launch = await service.LaunchAsync(entry, RouteNode.CreateDirect(), allowIfAlreadyRunning: true);
+            AssertEqual(LaunchStatus.Started, launch.Status, $"Launch failed: {launch.Message}");
+            AssertEqual(1, starter.Calls.Count, "Expected single StartExecutable call");
+            var passedArgs = starter.Calls[0].Args;
+            var passedDirTokens = passedArgs.Where(a => a.StartsWith("--user-data-dir", StringComparison.OrdinalIgnoreCase)).ToList();
+            AssertEqual(1, passedDirTokens.Count, "Launch args must contain strictly one --user-data-dir");
+            AssertEqual("--user-data-dir=C:\\Profiles\\New", passedDirTokens[0], "ExtraArguments --user-data-dir must override BaseArguments");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private static void TestDetectChromiumInStubs()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"aegdivina_stub_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            // 1. Generic Squirrel Electron stub must be detected as Chromium-like
+            var sampleRoot = Path.Combine(tempRoot, "SampleElectron");
+            var sampleApp = Path.Combine(sampleRoot, "app-1.29.2");
+            Directory.CreateDirectory(sampleApp);
+            var sampleStubExe = Path.Combine(sampleRoot, "SampleElectron.exe");
+            File.WriteAllText(sampleStubExe, "stub");
+            File.WriteAllText(Path.Combine(sampleApp, "SampleElectron.exe"), "app");
+            File.WriteAllText(Path.Combine(sampleApp, "resources.pak"), "pak");
+
+            var resolver = new AppPathResolver();
+            AssertTrue(resolver.DetectChromiumLike(sampleStubExe), "Generic Squirrel Electron stub must be detected as Chromium-like");
+            var imported = resolver.ImportDroppedFile(sampleStubExe);
+            AssertTrue(imported.Success && imported.Entry is not null, "Importing Squirrel stub should succeed");
+            AssertTrue(imported.Entry!.IsChromiumLike, "Imported Squirrel stub Entry.IsChromiumLike must be true");
+
+            // 2. Gemini.exe explicitly refuses --proxy-server on its command line, so DetectChromiumLike MUST return false
+            var geminiRoot = Path.Combine(tempRoot, "Gemini");
+            var geminiApp = Path.Combine(geminiRoot, "app-1.29.2");
+            Directory.CreateDirectory(geminiApp);
+            var geminiStubExe = Path.Combine(geminiRoot, "Gemini.exe");
+            File.WriteAllText(geminiStubExe, "stub");
+            File.WriteAllText(Path.Combine(geminiApp, "Gemini.exe"), "app");
+            File.WriteAllText(Path.Combine(geminiApp, "resources.pak"), "pak");
+            AssertTrue(!resolver.DetectChromiumLike(geminiStubExe), "Gemini.exe must be excluded from --proxy-server injection");
+            var importedGemini = resolver.ImportDroppedFile(geminiStubExe);
+            AssertTrue(importedGemini.Success && importedGemini.Entry is not null && !importedGemini.Entry.IsChromiumLike,
+                "Imported Gemini.exe Entry.IsChromiumLike must be false");
+
+            // 3. Plain non-Chromium stub with no markers must remain false
+            var plainRoot = Path.Combine(tempRoot, "Plain");
+            var plainApp = Path.Combine(plainRoot, "app-1.0.0");
+            Directory.CreateDirectory(plainApp);
+            var plainStub = Path.Combine(plainRoot, "Plain.exe");
+            File.WriteAllText(plainStub, "stub");
+            File.WriteAllText(Path.Combine(plainApp, "Plain.exe"), "app");
+            AssertTrue(!resolver.DetectChromiumLike(plainStub), "Non-Chromium stub without markers must return false");
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
     }
 
     private sealed class FakeProcessStarter : IProcessStarter

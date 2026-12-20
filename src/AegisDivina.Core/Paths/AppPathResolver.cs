@@ -335,12 +335,25 @@ public sealed class AppPathResolver
         return new AppImportResult(true, entry, string.Empty);
     }
 
+    // Apps whose own startup security check explicitly refuses --proxy-server on the command line.
+    private static readonly HashSet<string> DisallowChromiumProxySwitchExeNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Gemini.exe"
+    };
+
+    private static readonly Regex NumericVersionFolderPattern = new(
+        @"^\d+(?:\.\d+){1,3}$",
+        RegexOptions.CultureInvariant);
+
     public bool DetectChromiumLike(string? exePath)
     {
         if (string.IsNullOrWhiteSpace(exePath))
             return false;
 
         var fileName = Path.GetFileName(exePath);
+        if (DisallowChromiumProxySwitchExeNames.Contains(fileName))
+            return false;
+
         if (KnownChromiumExeNames.Contains(fileName))
             return true;
 
@@ -352,6 +365,37 @@ public sealed class AppPathResolver
         {
             if (_fileExists(Path.Combine(dir, marker)))
                 return true;
+        }
+
+        // Check Squirrel / versioned stub subdirectories (e.g. ...\Gemini\Gemini.exe -> ...\Gemini\app-1.29.2\Gemini.exe)
+        var versionedCandidates = new List<(string Dir, string Ver)>();
+        foreach (var subDir in _enumerateDirectories(dir))
+        {
+            var folder = Path.GetFileName(subDir.TrimEnd('\\'));
+            if (folder.StartsWith("app-", StringComparison.OrdinalIgnoreCase))
+            {
+                versionedCandidates.Add((subDir, folder[4..]));
+            }
+            else if (folder.Equals("current", StringComparison.OrdinalIgnoreCase))
+            {
+                versionedCandidates.Add((subDir, "999999"));
+            }
+            else if (NumericVersionFolderPattern.IsMatch(folder))
+            {
+                versionedCandidates.Add((subDir, folder));
+            }
+        }
+
+        foreach (var (subDir, _) in versionedCandidates.OrderByDescending(v => v.Ver, Comparer<string>.Create(CompareVersionStrings)))
+        {
+            if (!_fileExists(Path.Combine(subDir, fileName)))
+                continue;
+
+            foreach (var marker in ChromiumMarkerFiles)
+            {
+                if (_fileExists(Path.Combine(subDir, marker)))
+                    return true;
+            }
         }
 
         return false;

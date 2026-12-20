@@ -1084,6 +1084,53 @@ public partial class MainWindow : Window
             OpenEditDialogForApp(vm);
     }
 
+    private List<string> CollectOtherProfileDirs(string excludeAppId)
+    {
+        var dirs = new List<string>();
+        foreach (var app in Apps)
+        {
+            if (app.Id.Equals(excludeAppId, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var dir = ArgumentCleaner.TryExtractUserDataDir(
+                ArgumentCleaner.CombineArguments(app.Model.BaseArguments, app.Model.ExtraArguments));
+            if (!string.IsNullOrWhiteSpace(dir))
+                dirs.Add(dir);
+        }
+        return dirs;
+    }
+
+    private void OnContextIsolateProfileClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as MenuItem)?.DataContext is not AppItemViewModel vm)
+            return;
+
+        if (vm.Model.Kind == AppEntryKind.Script)
+            return;
+
+        var route = Routes.FirstOrDefault(r => r.Id.Equals(vm.SelectedRouteId, StringComparison.OrdinalIgnoreCase))?.Model;
+        var profileDir = ArgumentCleaner.BuildIsolatedProfilePath(
+            vm.Name,
+            vm.Model.ResolvedPath,
+            route,
+            CollectOtherProfileDirs(vm.Id));
+
+        var combined = ArgumentCleaner.CombineArguments(vm.Model.BaseArguments, vm.Model.ExtraArguments);
+        var updatedArgs = ArgumentCleaner.ReplaceOrAppendUserDataDir(combined, profileDir, includeBrowserHygieneFlags: true);
+
+        vm.Model.Kind = AppEntryKind.Executable;
+        vm.Model.OriginalPath = vm.Model.ResolvedPath;
+        vm.Model.ShortcutPath = null;
+        vm.Model.BaseArguments = updatedArgs;
+        vm.Model.ExtraArguments = string.Empty;
+        vm.Model.IsChromiumLike = true;
+
+        vm.RefreshFromModel(ExtractEntryIcon(vm.Model), Routes);
+        SaveConfig();
+        AppendLog($"已为「{vm.Name}」分配独立配置目录：{profileDir}（已解绑原快捷方式，可与其他端口/直连同时运行）");
+        _ = RefreshRunningStatusAsync();
+    }
+
     private void OpenEditDialogForApp(AppItemViewModel vm, string? suggestedPath = null)
     {
         var routeModels = Routes.Select(r => r.Model).ToList();
@@ -1092,7 +1139,8 @@ public partial class MainWindow : Window
             routeModels,
             _config.ExtraProtectedExecutables,
             suggestedPath,
-            vm.RunningBadgeText)
+            vm.RunningBadgeText,
+            CollectOtherProfileDirs(vm.Id))
         {
             Owner = this
         };

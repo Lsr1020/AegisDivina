@@ -29,7 +29,7 @@ Windows 多 VPN 端口与直连应用启动器（`.NET 8 WPF` · `Windows x64` �
 
 2. **分区图标启动台、跨区拖拽与升级路径自愈**
    - 右侧切分为可拖放调整比例的 **多端口代理区**（按端口独立分区）与 **直连区 (`Direct`)**，无需固定投放框，直接将 `.exe`、`.lnk`、`.bat`、`.cmd` 拖入目标分区即可生效；支持同区拖动排序与跨区拖动切换代理端口或直连。
-   - **极简图标交互**：主界面仅显示应用图标、名称与右上角运行状态绿点；**双击图标直接启动**，**右键图标弹出 `打开` / `编辑` / `Kill 进程` / `移除` 菜单**，完整路径、类型与参数统一收进编辑弹窗并自动去重。
+   - **极简图标交互**：主界面仅显示应用图标、名称与右上角运行状态绿点；**双击图标直接启动**，**右键图标弹出 `打开` / `编辑` / `一键隔离配置目录` / `Kill 进程` / `移除` 菜单**，完整路径、类型与参数统一收进编辑弹窗并自动去重。
    - 优先解析 `.lnk` 更新同步最新目标路径与 `--user-data-dir` 等自定义用户参数，并结构化剥离冲突的旧代理参数（代理开关缺少取值时报错中止，绝不吞掉后续参数）。
    - 支持基于发布者校验的微软商店 `WindowsApps`（MSIX）与 Squirrel `app-x.y.z` 语义版本目录升级自愈；遇到不确定同名候选时拒绝猜测，要求人工确认。
 
@@ -89,16 +89,20 @@ Windows 多 VPN 端口与直连应用启动器（`.NET 8 WPF` · `Windows x64` �
 - 拖入批处理包装脚本后，Aegis Divina 会自动扫描脚本中调用的非系统 `.exe` 目标，并将其填入「关联真实主程序」。
 - 如脚本嵌套较复杂或同时引用多个工具，可右键该应用图标 → **`⚙ 编辑`** → 在「关联真实主程序」栏点击 **`自动识别`** 或 **`浏览...`** 手动绑定。
 
-### 2. 配置调试端口与伴随插件脚本
+### 2. 同浏览器多端口 / 直连双开（一键隔离配置目录）
+- Chromium / Edge 默认按 `--user-data-dir` 区分实例；如果把同一浏览器拖到多个端口或直连区且共用同一个目录，后启动的窗口会继承先启动实例的出口 IP。
+- 右键浏览器图标点击 **`🗂 一键隔离配置目录`**（或在 **`⚙ 编辑`** 弹窗顶部点击同按钮），Aegis Divina 会自动分配独立目录（如 `%LOCALAPPDATA%\AegisDivina\Profiles\Edge-7898`）并解绑原 `.lnk` 同步防止回退，从而支持多端口与直连同时运行互不串线。
+
+### 3. 配置调试端口与伴随插件脚本
 - 右键应用图标打开 **`⚙ 编辑`**（弹窗内自动按类型隐藏冗余字段：普通 `.exe` / `.bat` 仅显示单个合并去重的参数栏，仅 `.bat`/`.cmd` 显示「关联真实主程序」）：
-  - 点击顶部 **`✨ 填入 CDP 调试端口参数`** 可一键填入 `--remote-debugging-port=58321`（如已包含则不会重复插入）。
+  - 点击顶部 **`✨ CDP 调试端口`** 可一键填入 `--remote-debugging-port=58321`（如已包含则不会重复插入）。
   - 在「伴随启动脚本」与「伴随延迟 (ms)」中可挂载辅助脚本，并在主程序启动后自动触发。
 
-### 3. 安全清理进程残留
-- **单应用清理**：右键应用图标 → **`☠ Kill 残留`**，先弹出 `KillConfirmDialog` 预览所有待结束的 PID 与映像路径，确认后按叶到根终止。
+### 4. 安全清理进程残留
+- **单应用清理**：右键应用图标 → **`☠ Kill 进程`**，先弹出 `KillConfirmDialog` 预览所有待结束的 PID 与映像路径，确认后按叶到根终止。
 - **全局清理**：点击主界面右上角或系统托盘右键菜单的 **`All Kills`**，对所有托管应用执行汇总预览与二次确认清理；受保护核心进程与含危险后代的父进程会被自动跳过并在结果中明确列出原因。
 
-### 4. 本地私有保护扩展（不入库配置）
+### 5. 本地私有保护扩展（不入库配置）
 如果本机有私有保留端口或额外客户端不希望被纳入代理列表、端口探测或进程清理，可直接编辑本机配置 `%LOCALAPPDATA%\AegisDivina\config.json`（该目录完全位于本地用户配置下，不会被 Git 提交）：
 
 ```json
@@ -152,7 +156,7 @@ Aegis Divina/
 │   ├── AegisDivina.Core/           # 零 NuGet 核心库（配置、路径自愈、端口探测、环境变量、安全清理）
 │   └── AegisDivina.App/            # .NET 8 WPF + 系统托盘桌面端（含多分辨率 Assets/AegisDivina.ico）
 └── tests/
-    └── AegisDivina.Tests/          # 零第三方依赖离线单元测试套件（14 项核心用例）
+    └── AegisDivina.Tests/          # 零第三方依赖离线单元测试套件（16 项核心用例）
 ```
 
 ---
@@ -173,7 +177,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\publish-singlefi
 
 该脚本会顺序执行以下步骤，任一环节失败即中止：
 1. `dotnet build AegisDivina.sln -c Release`（验证 0 警告 0 错误）
-2. 运行离线核心单元测试 `tests\AegisDivina.Tests\bin\Release\net8.0-windows\AegisDivina.Tests.exe`（14 项测试）
+2. 运行离线核心单元测试 `tests\AegisDivina.Tests\bin\Release\net8.0-windows\AegisDivina.Tests.exe`（16 项测试）
 3. 发布自包含压缩单文件至 `artifacts\dist\AegisDivina.exe`，并生成校验文件 `artifacts\dist\AegisDivina.exe.sha256`
 4. 执行实机无头渲染冒烟（`AegisDivina.exe --smoke-check`），依次验证嵌入式 `.ico` 图标资源加载、暗夜/明亮/护眼三套主题画刷与全部主窗体/弹窗模板渲染
 
@@ -193,16 +197,19 @@ Aegis Divina 的直连仅清空子进程代理环境变量并附加 `--no-proxy-
 **4. 拖入的 `.bat` 脚本内容比较特殊，没有自动识别出真实 `.exe` 怎么办？**
 右键该应用图标 → **`⚙ 编辑`**，在「关联真实主程序（.exe）」输入框右侧点击 **`浏览...`** 手动选中实际拉起的 `.exe` 即可，保存后运行状态绿点和 `Kill 残留` 会立即改用该真实 `.exe`。
 
-**5. 拖进代理端口区后，网页壳能联网，但原生登录 / Token 刷新仍直连超时怎么办？**
+**5. 拖进代理端口区后，网页壳能联网，但原生登录 / Token 刷新仍直连超时怎么办？（含 Gemini App 特殊限制）**
 部分应用的原生子模块（例如内置 C++ / `libcurl` 的组件）会在代码里显式设置 `CURLOPT_NOPROXY = "*"`，优先级高于 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 环境变量，导致 Aegis Divina 注入的代理环境变量被忽略。
-以 **Google Gemini App** 某次灰度推送为例（关闭了 `EnableProxyResolver` 导致 `gemini_native.node` 不读代理且硬设 `CURLOPT_NOPROXY = "*"`），需在终端手动开启注册表开关（并确保 Windows 系统代理已指向你的本地代理端口），然后回到 Aegis Divina 右键 **`Kill 残留`** 再重新启动：
+此外，**Google Gemini App** 自身还会执行启动参数安全校验，**直接拒绝接收 `--proxy-server`**（Aegis Divina 已自动为 `Gemini.exe` 保持不注入 `--proxy-server`）。
+因此，在不开 TUN 的环境下让 **Google Gemini App** 正常联网登录，需要同时满足：
+1. 开启 **Windows 系统代理** 并指向你的本地代理端口（其内置网页壳会随系统代理联网；直连区带 `--no-proxy-server` 的浏览器不受影响）；
+2. 在终端开启原生模块代理开关 `EnableProxyResolver = 1`，然后回到 Aegis Divina 右键 **`Kill 进程`** 再重新启动：
 
 ```powershell
 New-Item -Path 'HKCU:\Software\Google\GeminiApp' -Force | Out-Null
 New-ItemProperty -Path 'HKCU:\Software\Google\GeminiApp' -Name 'EnableProxyResolver' -Value 1 -PropertyType DWord -Force
 ```
 
-> Aegis Divina 默认不自动修改 Windows 注册表或系统网络配置；此类针对特定应用的原生模块规避需按需手动执行（开启后该原生模块通常跟随 Windows 系统代理配置）。
+> 若不想开启 Windows 系统代理，也可改用驱动级/系统级分流工具（如 Proxifier）单独将 `Gemini.exe` 指向本地代理端口，或开启 TUN。Aegis Divina 默认不自动修改 Windows 注册表或系统网络配置。
 
 ---
 

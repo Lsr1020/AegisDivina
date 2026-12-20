@@ -12,9 +12,12 @@ namespace AegisDivina.App.Dialogs;
 public partial class AppEditDialog : Window
 {
     private readonly AppEntry _source;
+    private readonly IReadOnlyList<RouteNode> _routes;
     private readonly IReadOnlyCollection<string>? _extraProtectedExecutables;
+    private readonly IReadOnlyCollection<string>? _otherProfileDirs;
     private readonly string? _runningSummary;
     private string? _shortcutPath;
+    private string? _isolationNotice;
 
     public AppEntry? ResultEntry { get; private set; }
 
@@ -23,11 +26,14 @@ public partial class AppEditDialog : Window
         IReadOnlyList<RouteNode> routes,
         IReadOnlyCollection<string>? extraProtectedExecutables = null,
         string? suggestedPath = null,
-        string? runningSummary = null)
+        string? runningSummary = null,
+        IReadOnlyCollection<string>? otherProfileDirs = null)
     {
         InitializeComponent();
         _source = entry ?? throw new ArgumentNullException(nameof(entry));
+        _routes = routes ?? throw new ArgumentNullException(nameof(routes));
         _extraProtectedExecutables = extraProtectedExecutables;
+        _otherProfileDirs = otherProfileDirs;
         _runningSummary = runningSummary;
         _shortcutPath = entry.ShortcutPath;
 
@@ -117,6 +123,7 @@ public partial class AppEditDialog : Window
 
         TargetExeSection.Visibility = showTargetExe ? Visibility.Visible : Visibility.Collapsed;
         ChromiumCheckBox.Visibility = isScript ? Visibility.Collapsed : Visibility.Visible;
+        IsolateProfileButton.Visibility = isScript ? Visibility.Collapsed : Visibility.Visible;
         CdpPresetButton.Visibility = isScript ? Visibility.Collapsed : Visibility.Visible;
 
         if (hasShortcut)
@@ -136,8 +143,39 @@ public partial class AppEditDialog : Window
             summaryParts.Add($"状态：{_runningSummary}");
         if (hasShortcut && !_shortcutPath!.Equals(resolved, StringComparison.OrdinalIgnoreCase))
             summaryParts.Add($"快捷方式源：{_shortcutPath}");
+        if (!string.IsNullOrWhiteSpace(_isolationNotice))
+            summaryParts.Add(_isolationNotice);
 
         SummaryText.Text = string.Join("  ·  ", summaryParts);
+    }
+
+    private void OnIsolateProfileClick(object sender, RoutedEventArgs e)
+    {
+        var selectedRouteId = RouteCombo.SelectedValue as string;
+        var selectedRoute = !string.IsNullOrWhiteSpace(selectedRouteId)
+            ? _routes.FirstOrDefault(r => r.Id.Equals(selectedRouteId, StringComparison.OrdinalIgnoreCase))
+            : null;
+
+        var profileDir = ArgumentCleaner.BuildIsolatedProfilePath(
+            NameBox.Text,
+            ResolvedPathBox.Text,
+            selectedRoute,
+            _otherProfileDirs);
+
+        var combined = !string.IsNullOrWhiteSpace(_shortcutPath)
+            ? ArgumentCleaner.CombineArguments(BaseArgsBox.Text, ExtraArgsBox.Text)
+            : ExtraArgsBox.Text;
+
+        var updatedArgs = ArgumentCleaner.ReplaceOrAppendUserDataDir(combined, profileDir, includeBrowserHygieneFlags: true);
+
+        // Detach the .lnk binding so future shortcut reparses never revert this isolated profile.
+        _shortcutPath = null;
+        BaseArgsBox.Text = string.Empty;
+        ExtraArgsBox.Text = updatedArgs;
+        ChromiumCheckBox.IsChecked = true;
+        _isolationNotice = $"已分配独立目录：{profileDir}（已解绑原快捷方式同步，点击保存生效）";
+        ErrorText.Visibility = Visibility.Collapsed;
+        UpdateDynamicSections();
     }
 
     private void OnApplyCdpPresetClick(object sender, RoutedEventArgs e)
@@ -372,7 +410,11 @@ public partial class AppEditDialog : Window
             !string.Equals(resolved, _source.ResolvedPath, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(_shortcutPath, _source.ShortcutPath, StringComparison.OrdinalIgnoreCase);
 
-        var finalShortcutPath = pathChangedWithoutNewShortcut ? null : _shortcutPath;
+        var baseArgsModified = hasShortcut &&
+            !string.Equals(savedBaseArgs, _source.BaseArguments ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        var detachShortcut = pathChangedWithoutNewShortcut || baseArgsModified;
+        var finalShortcutPath = detachShortcut ? null : _shortcutPath;
 
         var kind = ext is ".bat" or ".cmd"
             ? AppEntryKind.Script
@@ -383,7 +425,7 @@ public partial class AppEditDialog : Window
             Id = _source.Id,
             Name = name,
             Kind = kind,
-            OriginalPath = pathChangedWithoutNewShortcut ? resolved : _source.OriginalPath,
+            OriginalPath = detachShortcut ? resolved : _source.OriginalPath,
             ShortcutPath = finalShortcutPath,
             ResolvedPath = resolved,
             TargetExecutablePath = string.IsNullOrEmpty(targetExe) ? null : targetExe,

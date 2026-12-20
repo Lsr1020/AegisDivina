@@ -208,6 +208,7 @@ public static class ArgumentCleaner
     public static string? TryExtractUserDataDir(string? rawArgs)
     {
         var tokens = Tokenize(rawArgs);
+        string? lastMatch = null;
         for (var i = 0; i < tokens.Count; i++)
         {
             var token = tokens[i];
@@ -216,16 +217,162 @@ public static class ArgumentCleaner
 
             if (stripped.StartsWith("user-data-dir=", StringComparison.OrdinalIgnoreCase))
             {
-                return NormalizeDir(stripped["user-data-dir=".Length..]);
+                lastMatch = NormalizeDir(stripped["user-data-dir=".Length..]);
+                continue;
             }
 
             if (stripped.Equals("user-data-dir", StringComparison.OrdinalIgnoreCase) && i + 1 < tokens.Count)
             {
-                return NormalizeDir(tokens[i + 1]);
+                lastMatch = NormalizeDir(tokens[i + 1]);
+                i++;
             }
         }
 
-        return null;
+        return lastMatch;
+    }
+
+    public static IReadOnlyList<string> RemoveUserDataDirTokens(IReadOnlyList<string> tokens)
+    {
+        ArgumentNullException.ThrowIfNull(tokens);
+        var result = new List<string>(tokens.Count);
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            var stripped = StripSwitchPrefix(token);
+            if (stripped is not null)
+            {
+                if (stripped.StartsWith("user-data-dir=", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (stripped.Equals("user-data-dir", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 < tokens.Count && !tokens[i + 1].StartsWith('-') && !tokens[i + 1].StartsWith('/'))
+                        i++;
+                    continue;
+                }
+            }
+
+            result.Add(token);
+        }
+
+        return result;
+    }
+
+    public static string ReplaceOrAppendUserDataDir(
+        string? rawArgs,
+        string profileDir,
+        bool includeBrowserHygieneFlags = true)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(profileDir);
+
+        var strip = TryStripProxyArgs(rawArgs);
+        var baseTokens = strip.Success ? strip.Tokens : Tokenize(rawArgs);
+        var cleaned = RemoveUserDataDirTokens(baseTokens);
+
+        var normalizedProfile = NormalizeDir(profileDir) ?? profileDir.Trim().Trim('"');
+        var result = new List<string>(cleaned.Count + 4)
+        {
+            $"--user-data-dir={normalizedProfile}"
+        };
+        result.AddRange(cleaned);
+
+        if (includeBrowserHygieneFlags)
+        {
+            var hygieneFlags = new[]
+            {
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-background-mode"
+            };
+            foreach (var flag in hygieneFlags)
+            {
+                if (!result.Any(t => t.Equals(flag, StringComparison.OrdinalIgnoreCase)))
+                    result.Add(flag);
+            }
+        }
+
+        return string.Join(' ', result.Select(QuoteToken));
+    }
+
+    public static string BuildIsolatedProfilePath(
+        string? appName,
+        string? resolvedPath,
+        RouteNode? route,
+        IEnumerable<string>? existingProfileDirs = null,
+        string? profilesRoot = null)
+    {
+        var root = string.IsNullOrWhiteSpace(profilesRoot)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AegisDivina", "Profiles")
+            : Path.GetFullPath(profilesRoot);
+
+        var stem = ResolveProfileStem(appName, resolvedPath);
+        var suffix = route is null
+            ? "Isolated"
+            : (route.IsBuiltInDirect ? "Direct" : (route.Port > 0 ? route.Port.ToString() : "Proxy"));
+
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (existingProfileDirs is not null)
+        {
+            foreach (var dir in existingProfileDirs)
+            {
+                var norm = NormalizeDir(dir);
+                if (!string.IsNullOrEmpty(norm))
+                    existing.Add(norm);
+            }
+        }
+
+        var baseCandidate = Path.Combine(root, $"{stem}-{suffix}");
+        var candidateNorm = NormalizeDir(baseCandidate) ?? baseCandidate;
+        if (!existing.Contains(candidateNorm))
+            return baseCandidate;
+
+        for (var idx = 2; idx < 1000; idx++)
+        {
+            var next = Path.Combine(root, $"{stem}-{suffix}-{idx}");
+            var nextNorm = NormalizeDir(next) ?? next;
+            if (!existing.Contains(nextNorm))
+                return next;
+        }
+
+        return Path.Combine(root, $"{stem}-{suffix}-{Guid.NewGuid():N}");
+    }
+
+    private static string ResolveProfileStem(string? appName, string? resolvedPath)
+    {
+        var exeStem = string.IsNullOrWhiteSpace(resolvedPath)
+            ? string.Empty
+            : Path.GetFileNameWithoutExtension(resolvedPath.Trim().Trim('"'));
+
+        var known = exeStem.ToLowerInvariant() switch
+        {
+            "msedge" => "Edge",
+            "chrome" => "Chrome",
+            "brave" => "Brave",
+            "vivaldi" => "Vivaldi",
+            "opera" => "Opera",
+            "arc" => "Arc",
+            _ => string.Empty
+        };
+        if (!string.IsNullOrEmpty(known))
+            return known;
+
+        static string Sanitize(string value)
+        {
+            var sb = new StringBuilder(value.Length);
+            foreach (var c in value)
+            {
+                if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c is '_' or '-')
+                    sb.Append(c);
+            }
+            return sb.ToString().Trim('-', '_');
+        }
+
+        var cleanExe = Sanitize(exeStem);
+        if (!string.IsNullOrEmpty(cleanExe))
+            return cleanExe;
+
+        var cleanName = Sanitize(appName ?? string.Empty);
+        return string.IsNullOrEmpty(cleanName) ? "App" : cleanName;
     }
 
     public static string BuildChromiumProxyArgs(RouteNode route)
